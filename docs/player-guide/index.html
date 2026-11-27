@@ -1,0 +1,1817 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Player guide · Dead Space (2011 mobile) PC port</title>
+<meta name="description" content="A guide to the PC port of the 2011 mobile game, set between Dead Space 1 and 2. Covers game style, saving, New Game+, upgrades, chapters, characters, weapons, enemies and controls.">
+<meta name="color-scheme" content="dark light">
+<style>
+/* Design tokens supporting automatic light and dark color schemes */
+:root{
+  --bg:#f4f7fa;
+  --panel:#fff;
+  --ink:#14202b;
+  --muted:#4a5a69;
+  --line:#cdd8e2;
+  --accent:#00678a;
+  --accent-ink:#fff;
+  --glow:rgba(0,150,200,.14);
+  --focus:#b45309;
+  --badge-bg:rgba(0,103,138,.10);
+  --kbd-bg:#eef3f7;
+  --kbd-border:#b7c6d4;
+  --warn-bg:#fef9c3;
+  --warn-border:#d97706;
+  --warn-ink:#78350f;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#090d12;
+    --panel:#111821;
+    --ink:#e6eef5;
+    --muted:#a3b3c2;
+    --line:#26323f;
+    --accent:#3dd5ff;
+    --accent-ink:#04141b;
+    --glow:rgba(61,213,255,.12);
+    --focus:#ffd166;
+    --badge-bg:rgba(61,213,255,.12);
+    --kbd-bg:#18222e;
+    --kbd-border:#354658;
+    --warn-bg:rgba(245,158,11,.15);
+    --warn-border:#f59e0b;
+    --warn-ink:#fde68a;
+  }
+}
+
+/* Base reset & typography */
+*{box-sizing:border-box}
+html{scroll-padding-top:1.25rem}
+@media (prefers-reduced-motion:no-preference){
+  html{scroll-behavior:smooth}
+}
+body{
+  margin:0;
+  background:radial-gradient(60rem 28rem at 50% -8rem,var(--glow),transparent) var(--bg);
+  color:var(--ink);
+  font:1rem/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+a{color:var(--accent)}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px;border-radius:4px}
+
+/* Accessible skip link */
+.skip{
+  position:absolute;
+  left:-999px;
+  top:0;
+  background:var(--accent);
+  color:var(--accent-ink);
+  padding:.6rem 1rem;
+  z-index:20;
+  text-decoration:none;
+  font-weight:600;
+  border-radius:.4rem;
+}
+.skip:focus{left:.5rem;top:.5rem}
+
+/* Centered container */
+.wrap{max-width:62rem;margin:0 auto;padding:0 1.25rem}
+
+/* Header & top pill navigation */
+header{padding:2.5rem 0 1.25rem}
+.eyebrow{
+  margin:0;
+  color:var(--accent);
+  font-weight:700;
+  letter-spacing:.14em;
+  text-transform:uppercase;
+  font-size:.8rem;
+}
+h1{margin:.35rem 0 .6rem;font-size:clamp(1.8rem,5vw,2.8rem);line-height:1.15}
+h2{margin:2.2rem 0 .75rem;font-size:clamp(1.35rem,3vw,1.6rem);line-height:1.25}
+h3{margin:1.5rem 0 .65rem;font-size:1.05rem;color:var(--ink)}
+.lede{margin:0;color:var(--muted);max-width:46rem}
+
+nav ul{
+  display:flex;
+  flex-wrap:wrap;
+  gap:.5rem;
+  list-style:none;
+  margin:1.25rem 0 0;
+  padding:0;
+}
+nav a,nav span{
+  display:inline-flex;
+  align-items:center;
+  min-height:2.4rem;
+  padding:.4rem .9rem;
+  border:1px solid var(--line);
+  border-radius:999px;
+  text-decoration:none;
+  font-size:.92rem;
+}
+nav a:hover{border-color:var(--accent)}
+nav a[aria-current=location]{
+  background:var(--accent);
+  color:var(--accent-ink);
+  border-color:var(--accent);
+  font-weight:600;
+}
+nav span{color:var(--muted)}
+
+/* Interactive search, filter pills & expand/collapse toolbar */
+.controls-bar{
+  margin:1.5rem 0 1.25rem;
+  padding:1rem 1.15rem;
+  background:var(--panel);
+  border:1px solid var(--line);
+  border-radius:.75rem;
+}
+.tools{
+  display:flex;
+  flex-wrap:wrap;
+  gap:.75rem;
+  align-items:end;
+}
+.search-wrap{flex:1 1 18rem}
+.tools label{display:block;font-weight:600;margin-bottom:.3rem;font-size:.95rem}
+.tools input{
+  width:100%;
+  padding:.65rem .85rem;
+  border:1px solid var(--line);
+  border-radius:.5rem;
+  background:var(--bg);
+  color:var(--ink);
+  font:inherit;
+}
+button{
+  padding:.6rem 1rem;
+  min-height:2.75rem;
+  border:1px solid var(--accent);
+  border-radius:.5rem;
+  background:transparent;
+  color:var(--accent);
+  font:inherit;
+  font-weight:600;
+  cursor:pointer;
+}
+button:hover{background:var(--accent);color:var(--accent-ink)}
+
+.filter-pills{
+  display:flex;
+  flex-wrap:wrap;
+  gap:.45rem;
+  margin-top:.85rem;
+  padding-top:.85rem;
+  border-top:1px solid var(--line);
+}
+.pill{
+  padding:.35rem .82rem;
+  min-height:2.35rem;
+  border:1px solid var(--line);
+  border-radius:999px;
+  background:var(--bg);
+  color:var(--muted);
+  font-size:.87rem;
+  font-weight:600;
+}
+.pill:hover{border-color:var(--accent);color:var(--accent);background:var(--bg)}
+.pill[aria-pressed="true"]{
+  background:var(--accent);
+  color:var(--accent-ink);
+  border-color:var(--accent);
+}
+#count{color:var(--muted);margin:.75rem 0 0;font-size:.92rem}
+
+/* Overview & feature panels */
+.overview-panel{
+  background:var(--panel);
+  border:1px solid var(--line);
+  border-left:6px solid var(--accent);
+  border-radius:.65rem;
+  padding:1.1rem 1.2rem;
+}
+.overview-panel p{margin:0 0 .85rem;color:var(--muted)}
+.overview-panel p:last-child{margin-bottom:0}
+.overview-panel strong{color:var(--ink)}
+.overview-panel ul.bullets{margin:.5rem 0 0;padding-left:1.25rem;color:var(--muted)}
+.overview-panel ul.bullets li{margin:.45rem 0}
+
+.feature-grid{
+  display:grid;
+  gap:.7rem;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));
+  list-style:none;
+  padding:0;
+  margin:.85rem 0;
+}
+.feature-grid li{
+  background:var(--bg);
+  border:1px solid var(--line);
+  border-radius:.55rem;
+  padding:.7rem .85rem;
+  font-size:.92rem;
+  color:var(--muted);
+}
+.feature-grid li strong{display:block;color:var(--ink);margin-bottom:.2rem}
+
+/* Guide sections & responsive card grids */
+.guide-section{margin-bottom:2.1rem}
+.cards{
+  display:grid;
+  gap:.9rem;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,27rem),1fr));
+  padding:0;
+  list-style:none;
+  margin:0;
+}
+.cards.single-col{grid-template-columns:1fr}
+details{
+  background:var(--panel);
+  border:1px solid var(--line);
+  border-left:6px solid var(--accent);
+  border-radius:.6rem;
+}
+details.ios-only{border-left-color:var(--warn-border)}
+summary{
+  display:flex;
+  flex-wrap:wrap;
+  gap:.75rem;
+  align-items:baseline;
+  justify-content:space-between;
+  padding:.9rem 1.1rem;
+  cursor:pointer;
+  font-weight:700;
+  font-size:1.05rem;
+}
+summary .title-text{min-width:0}
+summary .meta{
+  font-weight:600;
+  font-size:.8rem;
+  color:var(--accent);
+  background:var(--badge-bg);
+  padding:.18rem .58rem;
+  border-radius:999px;
+  white-space:nowrap;
+  flex-shrink:0;
+}
+summary .meta.badge-ios{
+  color:var(--warn-ink);
+  background:var(--warn-bg);
+  border:1px solid var(--warn-border);
+  letter-spacing:.04em;
+  text-transform:uppercase;
+}
+.body{padding:0 1.1rem 1rem;color:var(--muted)}
+.body p{margin:.5rem 0}
+.body strong{color:var(--ink)}
+.body ul.bullets{margin:.5rem 0 .25rem;padding-left:1.2rem}
+.body ul.bullets li{margin:.35rem 0}
+
+/* Structured definition lists for Primary/Secondary modes and Save details */
+.dl-box{
+  margin:.65rem 0 .4rem;
+  padding:.7rem .85rem;
+  background:var(--bg);
+  border:1px solid var(--line);
+  border-radius:.5rem;
+  display:grid;
+  gap:.55rem;
+}
+.dl-row{display:grid;gap:.1rem}
+.dl-box dt{
+  font-size:.78rem;
+  font-weight:700;
+  letter-spacing:.08em;
+  text-transform:uppercase;
+  color:var(--accent);
+}
+.dl-box dd{margin:0;font-size:.93rem;color:var(--ink)}
+
+/* Accessible spoiler toggle for Vandal's real name */
+.spoiler-row{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:.5rem;
+  margin-top:.65rem;
+}
+.spoiler{
+  display:inline-flex;
+  align-items:center;
+  gap:.45rem;
+  min-height:2.25rem;
+  padding:.28rem .75rem;
+  border:1px dashed var(--accent);
+  border-radius:.45rem;
+  background:var(--bg);
+  color:var(--ink);
+  font-size:.9rem;
+  font-weight:600;
+  cursor:pointer;
+}
+.spoiler:hover{background:var(--badge-bg);color:var(--ink)}
+.spoiler .spoiler-text{display:none}
+.spoiler .spoiler-prompt{font-size:.82rem;color:var(--accent);font-weight:700}
+.spoiler[aria-expanded="true"]{
+  border-style:solid;
+  border-color:var(--line);
+  background:var(--badge-bg);
+}
+.spoiler[aria-expanded="true"] .spoiler-text{display:inline}
+.spoiler[aria-expanded="true"] .spoiler-prompt{display:none}
+
+/* Inline code, keycap <kbd> badges, spec tags & callouts */
+.levels,.specs{
+  display:flex;
+  flex-wrap:wrap;
+  gap:.4rem;
+  list-style:none;
+  padding:0;
+  margin:.55rem 0 .2rem;
+}
+code{
+  padding:.14rem .48rem;
+  border:1px solid var(--line);
+  border-radius:.4rem;
+  background:var(--bg);
+  color:var(--ink);
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:.87rem;
+}
+kbd{
+  display:inline-block;
+  padding:.12rem .48rem;
+  border:1px solid var(--kbd-border);
+  border-bottom-width:2px;
+  border-radius:.38rem;
+  background:var(--kbd-bg);
+  color:var(--ink);
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:.83rem;
+  font-weight:600;
+  line-height:1.35;
+  white-space:nowrap;
+}
+.spec-tag{
+  padding:.15rem .55rem;
+  border:1px solid var(--line);
+  border-radius:.4rem;
+  background:var(--bg);
+  color:var(--ink);
+  font-size:.84rem;
+}
+.spec-tag.warn{
+  border-color:var(--warn-border);
+  background:var(--warn-bg);
+  color:var(--warn-ink);
+  font-weight:600;
+}
+
+.note{
+  border:1px dashed var(--line);
+  border-radius:.6rem;
+  padding:.9rem 1.1rem;
+  color:var(--muted);
+  margin:0 0 1.15rem;
+  background:var(--panel);
+}
+.note strong{color:var(--ink)}
+
+/* Info callout (Saving revert) */
+.callout-info{
+  margin-top:.95rem;
+  padding:.9rem 1.1rem;
+  border-radius:.6rem;
+  border:1px solid var(--line);
+  border-left:6px solid var(--accent);
+  background:var(--panel);
+  color:var(--muted);
+}
+.callout-info strong{color:var(--ink)}
+
+/* Prominent Yellow / Amber Alert Callout Card */
+.alert-warn{
+  display:flex;
+  align-items:flex-start;
+  gap:.8rem;
+  margin-top:1rem;
+  padding:.95rem 1.15rem;
+  border-radius:.65rem;
+  background:var(--warn-bg);
+  border:1px solid var(--warn-border);
+  border-left:6px solid var(--warn-border);
+  color:var(--warn-ink);
+}
+.alert-warn svg{
+  flex-shrink:0;
+  width:1.35rem;
+  height:1.35rem;
+  margin-top:.12rem;
+  color:var(--warn-border);
+}
+.alert-warn p{margin:0;font-size:.95rem}
+.alert-warn strong{color:var(--warn-ink)}
+
+/* Control notes card grid */
+.notes-grid{
+  display:grid;
+  gap:.85rem;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));
+  list-style:none;
+  padding:0;
+  margin:.65rem 0 1.25rem;
+}
+.notes-grid li{
+  background:var(--panel);
+  border:1px solid var(--line);
+  border-top:4px solid var(--accent);
+  border-radius:.6rem;
+  padding:.95rem 1.05rem;
+  color:var(--muted);
+  font-size:.93rem;
+}
+.notes-grid li h4{
+  margin:0 0 .4rem;
+  font-size:.98rem;
+  color:var(--ink);
+}
+.notes-grid li p{margin:0}
+.notes-grid li strong{color:var(--ink)}
+
+/* Responsive Tables (Store Purchases & Controls) */
+.table-block{margin-bottom:1.4rem}
+.table-wrap{
+  margin-top:.6rem;
+  overflow-x:auto;
+  -webkit-overflow-scrolling:touch;
+  background:var(--panel);
+  border:1px solid var(--line);
+  border-radius:.65rem;
+}
+table.data-table{
+  width:100%;
+  border-collapse:collapse;
+  min-width:34rem;
+  font-size:.92rem;
+}
+table.data-table caption{
+  text-align:left;
+  padding:.85rem 1rem .5rem;
+  font-weight:700;
+  color:var(--ink);
+  font-size:.98rem;
+}
+table.data-table th,
+table.data-table td{
+  padding:.62rem .85rem;
+  text-align:left;
+  border-bottom:1px solid var(--line);
+  vertical-align:top;
+}
+table.data-table thead tr.group-row th{
+  font-size:.82rem;
+  letter-spacing:.07em;
+  text-transform:uppercase;
+  color:var(--ink);
+  background:var(--bg);
+  border-top:1px solid var(--line);
+  text-align:center;
+}
+table.data-table thead tr.group-row th.item-head{
+  text-align:left;
+  vertical-align:bottom;
+}
+table.data-table thead tr.sub-row th,
+table.data-table thead tr.single-head th{
+  font-size:.78rem;
+  letter-spacing:.06em;
+  text-transform:uppercase;
+  color:var(--muted);
+  background:var(--bg);
+  white-space:nowrap;
+  border-top:1px solid var(--line);
+}
+table.data-table .grp-start{border-left:1px solid var(--line)}
+table.data-table tbody tr:last-child th,
+table.data-table tbody tr:last-child td{border-bottom:none}
+table.data-table tbody tr:hover{background:var(--badge-bg)}
+table.data-table th.item-col{font-weight:600;color:var(--ink)}
+table.data-table th.key-col{font-weight:600;color:var(--ink);width:32%}
+.item-sub{display:block;font-weight:400;font-size:.82rem;color:var(--muted)}
+table.data-table td.num,
+table.data-table th.num{
+  text-align:right;
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+}
+table.data-table td.tbd{color:var(--muted);font-style:italic}
+.inline-badge{
+  display:inline-block;
+  margin-left:.35rem;
+  padding:.08rem .42rem;
+  border-radius:999px;
+  font-size:.7rem;
+  font-weight:700;
+  letter-spacing:.04em;
+  text-transform:uppercase;
+  color:var(--warn-ink);
+  background:var(--warn-bg);
+  border:1px solid var(--warn-border);
+  vertical-align:middle;
+}
+
+/* Debug shortcut list inside collapsible card */
+.debug-list{
+  list-style:none;
+  padding:0;
+  margin:.55rem 0 0;
+  display:grid;
+  gap:.5rem;
+}
+.debug-list li{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:baseline;
+  gap:.55rem;
+  padding:.45rem .65rem;
+  background:var(--bg);
+  border:1px solid var(--line);
+  border-radius:.45rem;
+  font-size:.91rem;
+}
+
+/* Empty search state */
+#none{
+  padding:1.5rem;
+  text-align:center;
+  border:1px dashed var(--line);
+  border-radius:.6rem;
+  color:var(--muted);
+  margin:1.5rem 0 2rem;
+}
+
+/* Footer */
+footer{
+  border-top:1px solid var(--line);
+  padding:1.4rem 0 2.5rem;
+  color:var(--muted);
+  font-size:.9rem;
+}
+footer p{margin:.5rem 0}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:no-preference){
+  details{transition:border-color .2s}
+  details:hover{border-left-color:var(--focus)}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the guide</a>
+<div class="wrap">
+<header>
+  <p class="eyebrow">Unofficial player guide</p>
+  <h1>Dead Space (2011 mobile) on PC</h1>
+  <p class="lede">A guide to the PC port of the 2011 mobile game, set between Dead Space 1 and 2. Covers game style, characters, keyboard, mouse and controller controls, saving, New Game+, upgrades, weapons, enemies, and chapters.</p>
+  <p class="project-links"><a href="https://github.com/dafioram/dead-space-mobile-pc/releases">Download the port</a> · <a href="https://github.com/dafioram/dead-space-mobile-pc#install">Installation</a> · <a href="https://github.com/dafioram/dead-space-mobile-pc">GitHub repository</a></p>
+  <nav aria-label="Guide sections">
+    <ul>
+      <li><a href="#game-style">Game style</a></li>
+      <li><a href="#characters">Characters</a></li>
+      <li><a href="#controls">Controls</a></li>
+      <li><a href="#saving">Saving</a></li>
+      <li><a href="#ng-plus">New Game+</a></li>
+      <li><a href="#upgrades">Upgrades</a></li>
+      <li><a href="#weapons">Weapons</a></li>
+      <li><a href="#enemies">Enemies</a></li>
+      <li><a href="#chapters">Chapters</a></li>
+      <li><a href="#internal-areas">Internal levels</a></li>
+      <li><a href="https://github.com/dafioram/dead-space-mobile-pc/issues">Known issues</a></li>
+    </ul>
+  </nav>
+</header>
+
+<main id="main">
+  <p class="note"><strong>Guide in progress.</strong> Controls describe the Modern preset on the repository's current <code>main</code> branch; older releases and Classic Port bindings may differ. Chapter walkthroughs, level mappings, and prices marked TBD still need verification. See the <a href="https://github.com/dafioram/dead-space-mobile-pc/blob/main/docs/CONTROLS.md">full controls reference</a> and <a href="https://github.com/dafioram/dead-space-mobile-pc/releases">release notes</a> for your build.</p>
+  <noscript><p class="note">JavaScript is disabled. All guide sections remain available; open individual cards to read them. Search and filter controls require JavaScript.</p></noscript>
+  <!-- Interactive Toolbar -->
+  <section class="controls-bar" aria-label="Search and filter guide" hidden>
+    <div class="tools">
+      <div class="search-wrap">
+        <label for="q">Filter guide content</label>
+        <input id="q" type="search" placeholder="e.g. Kinesis, Touchpad, Line Gun, RIG Upgrade, water_02" autocomplete="off">
+      </div>
+      <button type="button" id="toggle" aria-pressed="false">Expand all</button>
+    </div>
+    <div class="filter-pills" role="group" aria-label="Filter guide by section">
+      <button type="button" class="pill" data-filter="all" aria-pressed="true">All</button>
+      <button type="button" class="pill" data-filter="overview" aria-pressed="false">Game style</button>
+      <button type="button" class="pill" data-filter="character" aria-pressed="false">Characters</button>
+      <button type="button" class="pill" data-filter="control" aria-pressed="false">Controls</button>
+      <button type="button" class="pill" data-filter="saving" aria-pressed="false">Saving</button>
+      <button type="button" class="pill" data-filter="ng-plus" aria-pressed="false">New Game+</button>
+      <button type="button" class="pill" data-filter="upgrade" aria-pressed="false">Upgrades</button>
+      <button type="button" class="pill" data-filter="weapon" aria-pressed="false">Weapons</button>
+      <button type="button" class="pill" data-filter="enemy" aria-pressed="false">Enemies</button>
+      <button type="button" class="pill" data-filter="chapter" aria-pressed="false">Chapters</button>
+      <button type="button" class="pill" data-filter="area" aria-pressed="false">Internal levels</button>
+    </div>
+    <p id="count" role="status" aria-live="polite"></p>
+  </section>
+
+  <!-- 1. Game style -->
+  <section class="guide-section" id="game-style" data-section="overview" aria-labelledby="game-style-heading">
+    <h2 id="game-style-heading">Game style</h2>
+    <div class="overview-panel">
+      <p><strong>Dead Space (2011 mobile)</strong> is a <strong>third-person survival horror game</strong> built like the mainline <em>Dead Space</em> titles, featuring similar abilities and controls:</p>
+      <ul class="feature-grid">
+        <li><strong>Over-the-shoulder aiming &amp; dismemberment</strong>Aim over Vandal's shoulder to sever Necromorph limbs strategically rather than relying on torso shots.</li>
+        <li><strong>Stasis &amp; Kinesis</strong>Use Stasis to slow charging enemies and hazards, and Kinesis to grab, pull, and launch objects telekinetically.</li>
+        <li><strong>Diegetic RIG indicators</strong>Health and Stasis meters are built directly into Vandal's suit for a clean, minimal HUD.</li>
+        <li><strong>Zero-G, Store &amp; Bench</strong>Traverse Zero-G segments by leaping between surfaces, buy supplies and RIG tiers at Stores, and upgrade equipment at Benches.</li>
+      </ul>
+      <div class="alert-warn" role="note">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"></circle>
+          <line x1="12" y1="8" x2="12" y2="12"></line>
+          <line x1="12" y1="16" x2="12.01" y2="16"></line>
+        </svg>
+        <p><strong>Mobile-specific healing:</strong> Instead of carrying Med Packs like the mainline games, Vandal's health <strong>regenerates automatically</strong> when out of combat.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Characters -->
+  <section class="guide-section" id="characters" data-section="character" aria-labelledby="characters-heading">
+    <h2 id="characters-heading">Characters</h2>
+    <p class="note">Key characters in <em>Dead Space</em> (2011 mobile). Vandal's real name is hidden behind a click/keyboard spoiler toggle.</p>
+    <ul class="cards" id="character-list">
+      <li class="card" data-kind="character">
+        <details>
+          <summary><span class="title-text">Vandal</span> <span class="meta">Protagonist</span></summary>
+          <div class="body">
+            <p>The protagonist controlled by the player. A recent Unitologist inductee tasked with a secret mission.</p>
+            <div class="spoiler-row">
+              <button type="button" class="spoiler" aria-expanded="false" aria-label="Spoiler: click to reveal Vandal's real name">
+                <span class="spoiler-prompt">Spoiler: reveal real name</span>
+                <span class="spoiler-text">Karrie Norton</span>
+              </button>
+            </div>
+          </div>
+        </details>
+      </li>
+      <li class="card" data-kind="character">
+        <details>
+          <summary><span class="title-text">Tyler "The Russian" Radikov</span> <span class="meta">Unitologist Handler</span></summary>
+          <div class="body">
+            <p>Vandal's Unitologist handler who guides the mission over comms.</p>
+          </div>
+        </details>
+      </li>
+      <li class="card" data-kind="character">
+        <details>
+          <summary><span class="title-text">Hans Tiedemann</span> <span class="meta">Director of Titan Station</span></summary>
+          <div class="body">
+            <p>Director of Titan Station who attempts to contain the outbreak and warns Vandal.</p>
+          </div>
+        </details>
+      </li>
+      <li class="card" data-kind="character">
+        <details>
+          <summary><span class="title-text">Daina Le Guin</span> <span class="meta">Unitologist Operative</span></summary>
+          <div class="body">
+            <p>High-ranking Unitologist operative referenced briefly in connection with the mission.</p>
+          </div>
+        </details>
+      </li>
+    </ul>
+  </section>
+
+  <!-- 3. Controls (Modern preset only) -->
+  <section class="guide-section" id="controls" data-section="control" aria-labelledby="controls-heading">
+    <h2 id="controls-heading">Controls</h2>
+    <p class="note">Covers the <strong>Modern</strong> control preset (the default on fresh installs). Settings and custom bindings are saved in <code>userdata/port_settings.ini</code> and can be remapped in <strong>Options &rarr; Controls</strong> (keyboard/mouse) or <strong>Options &rarr; Controller</strong> (with <strong>Reset Controls</strong> / <strong>Reset Controller</strong> to restore defaults). On-screen prompts and tutorial boxes dynamically switch between Keyboard/Mouse, Xbox, and PlayStation labels.</p>
+
+    <!-- Keyboard & Mouse Table -->
+    <div class="table-block" id="kb-table-block">
+      <h3>Keyboard &amp; Mouse (Modern)</h3>
+      <div class="table-wrap">
+        <table class="data-table" id="kb-controls-table">
+          <caption>Keyboard and mouse bindings for the Modern control preset</caption>
+          <thead>
+            <tr class="single-head">
+              <th scope="col">Input</th>
+              <th scope="col">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row" class="key-col"><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></th>
+              <td>Move</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>Left Shift</kbd> (hold)</th>
+              <td>Run (while moving forward and not aiming)</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>Caps Lock</kbd></th>
+              <td>Run toggle (stays latched while moving forward until movement stops, aiming starts, or a menu opens)</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>Mouse</kbd></th>
+              <td>Look / aim (linear, no acceleration; sensitivity, smoothing, and standing free-look configurable in Options)</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>Right Mouse</kbd> (hold)</th>
+              <td>Raise weapon / aim; release to lower (automatically re-raises after a 180&deg; quick turn or kinesis release if still held)</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>Left Mouse</kbd></th>
+              <td>Fire while aiming; melee when not aiming; launch a held kinesis object (takes priority regardless of aim)</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>Space</kbd></th>
+              <td>Stomp with weapon lowered (does nothing while aiming)</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>V</kbd> or <kbd>Mouse 4</kbd></th>
+              <td>Dedicated melee (works while aiming too); launches a held kinesis object instead while carrying</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>X</kbd> or <kbd>Middle Mouse</kbd></th>
+              <td>Switch weapon firing mode (only while aiming; does nothing when lowered or carrying)</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>E</kbd></th>
+              <td>Nearby interaction only (doors, lockers, pickups, panels, benches, stores, covered switches)</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>F</kbd></th>
+              <td>Kinesis grab / release (aiming or not): first press grabs, second press drops cleanly without a launch impulse</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>C</kbd></th>
+              <td>Stasis (aiming or not)</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>R</kbd></th>
+              <td>Reload</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>Q</kbd></th>
+              <td>Quick turn (180&deg;)</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>Left Ctrl</kbd></th>
+              <td>Zero-G jump (aiming or not; requires zero-G and a valid destination)</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>1</kbd>&ndash;<kbd>4</kbd> or <kbd>Mouse Wheel</kbd></th>
+              <td>Select weapon (mouse wheel cycles owned guns, skipping unowned slots and stasis)</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>Tab</kbd></th>
+              <td>Open / close the RIG (weapon select)</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>B</kbd></th>
+              <td>Navigation line (locator) without opening the RIG</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>Esc</kbd></th>
+              <td>Pause / back (on main menu, opens quit confirmation)</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> / <kbd>Arrow keys</kbd> (menus)</th>
+              <td>Navigate buttons and turn Options pages at edges</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>Space</kbd> / <kbd>Enter</kbd> (menus)</th>
+              <td>Confirm the highlighted menu button</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>Space</kbd> / <kbd>Enter</kbd> / <kbd>Click</kbd> (cinematics)</th>
+              <td>Skip a playing cinematic immediately</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>Left Alt</kbd> (hold)</th>
+              <td>Free the cursor to click on screen (acts as touch)</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>F11</kbd> / <kbd>Alt+Enter</kbd></th>
+              <td>Toggle borderless fullscreen</td>
+            </tr>
+            <tr>
+              <th scope="row" class="key-col"><kbd>F12</kbd></th>
+              <td>Save screenshot (<code>shots/</code>)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Controller Table -->
+    <div class="table-block" id="pad-table-block">
+      <h3>Controller (Modern &mdash; Xbox &amp; PlayStation)</h3>
+      <div class="table-wrap">
+        <table class="data-table" id="pad-controls-table">
+          <caption>Controller bindings for the Modern preset on Xbox and PlayStation controllers</caption>
+          <thead>
+            <tr class="single-head">
+              <th scope="col">Action</th>
+              <th scope="col">Xbox</th>
+              <th scope="col">PlayStation (PS4 / PS5 / PS3)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row" class="item-col">Move / look</th>
+              <td><kbd>Left Stick</kbd> / <kbd>Right Stick</kbd></td>
+              <td><kbd>Left Stick</kbd> / <kbd>Right Stick</kbd></td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">Aim (hold)</th>
+              <td><kbd>LT</kbd></td>
+              <td><kbd>L2</kbd></td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">Fire (aiming) / Stomp (weapon lowered)</th>
+              <td><kbd>RT</kbd></td>
+              <td><kbd>R2</kbd></td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">Melee (weapon lowered) / Switch firing mode (aiming)</th>
+              <td><kbd>RB</kbd></td>
+              <td><kbd>R1</kbd></td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">Launch held kinesis object</th>
+              <td><kbd>RT</kbd> or <kbd>RB</kbd> (priority regardless of aim)</td>
+              <td><kbd>R2</kbd> or <kbd>R1</kbd> (priority regardless of aim)</td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">Nearby interaction only / Break free in a grab</th>
+              <td><kbd>A</kbd></td>
+              <td><kbd>Cross</kbd></td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">Kinesis grab / release (aiming or not)</th>
+              <td><kbd>B</kbd></td>
+              <td><kbd>Circle</kbd></td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">Reload</th>
+              <td><kbd>X</kbd></td>
+              <td><kbd>Square</kbd></td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">Stasis (aiming or not)</th>
+              <td><kbd>Y</kbd></td>
+              <td><kbd>Triangle</kbd></td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">Run (hold)</th>
+              <td><kbd>LB</kbd></td>
+              <td><kbd>L1</kbd></td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">Run toggle</th>
+              <td><kbd>L3</kbd></td>
+              <td><kbd>L3</kbd></td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">Zero-G jump (aiming or not)</th>
+              <td><kbd>R3</kbd></td>
+              <td><kbd>R3</kbd></td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">Locator (navigation line)</th>
+              <td><kbd>D-pad Up</kbd></td>
+              <td><kbd>D-pad Up</kbd></td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">Quick turn (180&deg;)</th>
+              <td><kbd>D-pad Down</kbd></td>
+              <td><kbd>D-pad Down</kbd></td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">Previous / next owned weapon</th>
+              <td><kbd>D-pad Left</kbd> / <kbd>Right</kbd></td>
+              <td><kbd>D-pad Left</kbd> / <kbd>Right</kbd></td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">RIG</th>
+              <td><kbd>View</kbd> / <kbd>Back</kbd></td>
+              <td><kbd>Touchpad click</kbd> (PS4/PS5 when exposed); <kbd>Share</kbd> / <kbd>Select</kbd> fallback</td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">Pause / back</th>
+              <td><kbd>Menu</kbd> / <kbd>Start</kbd></td>
+              <td><kbd>Options</kbd> (PS4/PS5) / <kbd>Start</kbd> (PS3)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Control Notes & PlayStation Features -->
+    <div id="control-notes-block">
+      <h3>Control Notes &amp; PlayStation Features</h3>
+      <ul class="notes-grid">
+        <li class="control-note">
+          <h4>Kinesis &amp; Throw Priority</h4>
+          <p><kbd>F</kbd> / <kbd>B</kbd> / <kbd>Circle</kbd> toggles grab and clean release; while carrying an object, Fire or Melee (<kbd>Left Mouse</kbd>, <kbd>V</kbd>/<kbd>Mouse 4</kbd>, <kbd>RT</kbd>/<kbd>R2</kbd>, <kbd>RB</kbd>/<kbd>R1</kbd>) throws it instead of firing, stomping, or swinging.</p>
+        </li>
+        <li class="control-note">
+          <h4>Aim Hold Across Transitions</h4>
+          <p>Holding <kbd>Right Mouse</kbd> / <kbd>LT</kbd> / <kbd>L2</kbd> through a 180&deg; quick turn or kinesis release automatically re-raises your weapon once normal locomotion resumes.</p>
+        </li>
+        <li class="control-note">
+          <h4>PlayStation Support</h4>
+          <p>Auto-detects DualSense, DualShock 4, and DualShock 3 labels; maps RIG to physical <kbd>Touchpad click</kbd> on PS4/PS5 (automatically falling back to <kbd>Share</kbd>/<kbd>Select</kbd> if hidden by Steam Input or an adapter); DualSense/DS4 RGB light bar reflects RIG health (<strong>blue</strong> &gt;50%, <strong>yellow</strong> 25&ndash;50%, <strong>red</strong> &lt;25% or dead).</p>
+        </li>
+        <li class="control-note">
+          <h4>Menus, Grabs, Store/Bench &amp; Idle Locator</h4>
+          <p>Mouse is automatically freed in menus, Store, Bench, and Power Node locks; on controller, use D-pad/Left Stick to navigate, <kbd>A</kbd>/<kbd>Cross</kbd> to confirm, and <kbd>B</kbd>/<kbd>Circle</kbd> to go back. When grabbed by a Necromorph, tap Melee, Interact, or Fire (<kbd>A</kbd>/<kbd>Cross</kbd> on controller) to break free. The automatic idle locator line is patched out and only appears on demand.</p>
+        </li>
+      </ul>
+    </div>
+
+    <!-- Collapsible Developer & Debug Shortcuts -->
+    <ul class="cards single-col" id="debug-controls-list">
+      <li class="card" data-kind="control">
+        <details>
+          <summary><span class="title-text">Developer &amp; Debug Shortcuts</span> <span class="meta">Power users</span></summary>
+          <div class="body">
+            <p>Optional diagnostic and developer hotkeys built into the PC port:</p>
+            <ul class="debug-list">
+              <li><kbd>~</kbd> / <kbd>Backtick</kbd> <span>Open / close the developer console</span></li>
+              <li><kbd>F5</kbd> <span>Cycle painted vertex lighting debug (normal / hidden / alone)</span></li>
+              <li><kbd>F6</kbd> <span>Toggle light placement debug view</span></li>
+              <li><kbd>F7</kbd> <span>Toggle hitboxes debug view</span></li>
+              <li><kbd>F8</kbd> <span>Switch renderer (legacy / native)</span></li>
+              <li><kbd>F9</kbd> <span>Write nearby interaction report to <code>deadspace.log</code></span></li>
+              <li><kbd>F10</kbd> <span>Toggle interaction debug overlay (hitbox cyan, usable objects white, active pick green)</span></li>
+            </ul>
+          </div>
+        </details>
+      </li>
+    </ul>
+  </section>
+
+  <!-- 4. Saving -->
+  <section class="guide-section" id="saving" data-section="saving" aria-labelledby="saving-heading">
+    <h2 id="saving-heading">Saving</h2>
+    <p class="note">The game provides <strong>3 independent save slots</strong>. Inside each slot, progress is maintained across two separate save files to let you return to a checkpoint or the start of the level.</p>
+    <ul class="cards" id="saving-list">
+      <li class="card" data-kind="saving">
+        <details open>
+          <summary><span class="title-text">3 Save Slots &amp; 2 Save Files per Slot</span> <span class="meta">3 slots · 22 levels</span></summary>
+          <div class="body">
+            <p>Each of the <strong>3 independent save slots</strong> maintains two files:</p>
+            <dl class="dl-box">
+              <div class="dl-row">
+                <dt>Level Start Save</dt>
+                <dd>Created automatically at the beginning of each level (22 levels total).</dd>
+              </div>
+              <div class="dl-row">
+                <dt>Checkpoint Save</dt>
+                <dd>A single rolling save file updated by all subsequent automatic or manual saves within that level.</dd>
+              </div>
+            </dl>
+          </div>
+        </details>
+      </li>
+
+      <li class="card" data-kind="saving">
+        <details open>
+          <summary><span class="title-text">Automatic &amp; Manual Saves</span> <span class="meta">Checkpoint triggers</span></summary>
+          <div class="body">
+            <p>Your rolling Checkpoint Save is updated in two ways:</p>
+            <dl class="dl-box">
+              <div class="dl-row">
+                <dt>Automatic Saves</dt>
+                <dd>Triggered upon reaching specific locations or story/gameplay triggers (such as defeating a monster or activating a terminal).</dd>
+              </div>
+              <div class="dl-row">
+                <dt>Manual Saves</dt>
+                <dd>Triggered whenever you buy, sell, or upgrade at a Store or Bench.</dd>
+              </div>
+            </dl>
+          </div>
+        </details>
+      </li>
+    </ul>
+    <div class="callout-info" role="note">
+      <strong>Back up your progress:</strong> Close the game and copy the entire <code>userdata/</code> folder beside the executable before updating or experimenting with developer commands.<br>
+      <strong>Reverting Saves:</strong> On death, or at any time from the pause/game menu, you can revert to either your <strong>last checkpoint</strong> or all the way back to the <strong>beginning of the level</strong>.
+    </div>
+  </section>
+
+  <!-- 5. New Game+ (NG+) -->
+  <section class="guide-section" id="ng-plus" data-section="ng-plus" aria-labelledby="ng-plus-heading">
+    <h2 id="ng-plus-heading">New Game+ (NG+)</h2>
+    <div class="overview-panel">
+      <p>Upon completing the game, you are allowed to restart the campaign from the beginning in New Game+, carrying your upgraded loadout into a replay of the story:</p>
+      <ul class="bullets">
+        <li><strong>Carryover:</strong> All of your weapons, abilities, and upgrades remain intact.</li>
+        <li><strong>Save slot lock:</strong> New Game+ is locked to the save slot it was played in.</li>
+        <li><strong>Difficulty lock:</strong> The difficulty of New Game+ cannot be changed; it is locked to the difficulty selected for that slot.</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- 6. Upgrades -->
+  <section class="guide-section" id="upgrades" data-section="upgrade" aria-labelledby="upgrades-heading">
+    <h2 id="upgrades-heading">Upgrades</h2>
+    <p class="note">Equipment progression is split between <strong>The Store</strong> (Credits) and <strong>The Bench</strong> (Power Nodes).</p>
+
+    <ul class="cards" id="upgrade-list">
+      <li class="card" data-kind="upgrade">
+        <details open>
+          <summary><span class="title-text">The Store (Credits)</span> <span class="meta">Ammo · Nodes · RIG Suits</span></summary>
+          <div class="body">
+            <p>Purchase ammo, Power Nodes, the Heavy Pulse Rifle (iOS only), and <strong>3 sequential RIG Suit upgrades</strong> costing <strong>30,000</strong>, <strong>60,000</strong>, and <strong>90,000 Credits</strong> across all difficulties.</p>
+            <p>Per the <a href="https://deadspace.fandom.com/wiki/List_of_armor_upgrades_in_Dead_Space:_Sabotage" rel="noopener">Dead Space Wiki armor upgrades page</a>, Store RIG upgrades improve <strong>damage resistance, health recharge rate, Stasis energy, and Kinesis damage</strong>.</p>
+          </div>
+        </details>
+      </li>
+
+      <li class="card" data-kind="upgrade">
+        <details open>
+          <summary><span class="title-text">The Bench (Power Nodes)</span> <span class="meta">Weapons · Stasis · RIG</span></summary>
+          <div class="body">
+            <p>Spend <strong>Power Nodes</strong> to upgrade individual weapon stats, Stasis capacity/duration, and RIG total health and total oxygen.</p>
+          </div>
+        </details>
+      </li>
+    </ul>
+
+    <!-- Yellow Alert Card directly after the Bench card -->
+    <div class="alert-warn" role="note" aria-label="Power Node reserve warning">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+        <line x1="12" y1="9" x2="12" y2="13"></line>
+        <line x1="12" y1="17" x2="12.01" y2="17"></line>
+      </svg>
+      <p><strong>Keep Power Nodes in reserve:</strong> Power Nodes are also used to open locked loot rooms throughout the station, so avoid spending every last node at the Bench.</p>
+    </div>
+
+    <div class="table-block" id="store-table-block">
+      <h3>Store Purchases</h3>
+      <div class="table-wrap">
+        <table class="data-table" id="store-table">
+          <caption>Store item quantities (Qty) and credit costs (Cost) across Easy, Medium, and Hard difficulties</caption>
+          <thead>
+            <tr class="group-row">
+              <th scope="col" rowspan="2" class="item-head">Item</th>
+              <th scope="colgroup" colspan="2" class="grp-start">Easy</th>
+              <th scope="colgroup" colspan="2" class="grp-start">Medium</th>
+              <th scope="colgroup" colspan="2" class="grp-start">Hard</th>
+            </tr>
+            <tr class="sub-row">
+              <th scope="col" class="num grp-start">Qty</th>
+              <th scope="col" class="num">Cost</th>
+              <th scope="col" class="num grp-start">Qty</th>
+              <th scope="col" class="num">Cost</th>
+              <th scope="col" class="num grp-start">Qty</th>
+              <th scope="col" class="num">Cost</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row" class="item-col">Plasma Energy <span class="item-sub">Plasma Cutter ammo</span></th>
+              <td class="num grp-start">6</td>
+              <td class="num">1,000</td>
+              <td class="num tbd grp-start">TBD</td>
+              <td class="num tbd">TBD</td>
+              <td class="num tbd grp-start">TBD</td>
+              <td class="num tbd">TBD</td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">Ripper Blades <span class="item-sub">Ripper ammo</span></th>
+              <td class="num grp-start">4</td>
+              <td class="num">1,800</td>
+              <td class="num tbd grp-start">TBD</td>
+              <td class="num tbd">TBD</td>
+              <td class="num tbd grp-start">TBD</td>
+              <td class="num tbd">TBD</td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">Line Racks <span class="item-sub">Line Gun ammo</span></th>
+              <td class="num grp-start">2</td>
+              <td class="num">2,000</td>
+              <td class="num tbd grp-start">TBD</td>
+              <td class="num tbd">TBD</td>
+              <td class="num tbd grp-start">TBD</td>
+              <td class="num tbd">TBD</td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">Core Energy <span class="item-sub">Core Extractor ammo</span></th>
+              <td class="num grp-start">4</td>
+              <td class="num">1,800</td>
+              <td class="num tbd grp-start">TBD</td>
+              <td class="num tbd">TBD</td>
+              <td class="num tbd grp-start">TBD</td>
+              <td class="num tbd">TBD</td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">Power Node <span class="item-sub">Bench upgrades &amp; locked loot rooms</span></th>
+              <td class="num grp-start">1</td>
+              <td class="num">10,000</td>
+              <td class="num tbd grp-start">TBD</td>
+              <td class="num tbd">TBD</td>
+              <td class="num tbd grp-start">TBD</td>
+              <td class="num tbd">TBD</td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">Heavy Pulse Rifle <span class="inline-badge">iOS only</span> <span class="item-sub">Unavailable in Android-based PC port</span></th>
+              <td class="num grp-start">1</td>
+              <td class="num">50,000</td>
+              <td class="num tbd grp-start">TBD</td>
+              <td class="num tbd">TBD</td>
+              <td class="num tbd grp-start">TBD</td>
+              <td class="num tbd">TBD</td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">RIG Upgrade 1 <span class="item-sub">Sequential Store suit tier</span></th>
+              <td class="num grp-start">1</td>
+              <td class="num">30,000</td>
+              <td class="num grp-start">1</td>
+              <td class="num">30,000</td>
+              <td class="num grp-start">1</td>
+              <td class="num">30,000</td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">RIG Upgrade 2 <span class="item-sub">Requires RIG Upgrade 1</span></th>
+              <td class="num grp-start">1</td>
+              <td class="num">60,000</td>
+              <td class="num grp-start">1</td>
+              <td class="num">60,000</td>
+              <td class="num grp-start">1</td>
+              <td class="num">60,000</td>
+            </tr>
+            <tr>
+              <th scope="row" class="item-col">RIG Upgrade 3 <span class="item-sub">Requires RIG Upgrade 2</span></th>
+              <td class="num grp-start">1</td>
+              <td class="num">90,000</td>
+              <td class="num grp-start">1</td>
+              <td class="num">90,000</td>
+              <td class="num grp-start">1</td>
+              <td class="num">90,000</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- 7. Weapons -->
+  <section class="guide-section" id="weapons" data-section="weapon" aria-labelledby="weapons-heading">
+    <h2 id="weapons-heading">Weapons</h2>
+    <p class="note"><strong>Listed in order of obtainment.</strong> See <a href="#upgrades">Upgrades &amp; Store Purchases</a> for ammo quantities and credit costs.</p>
+    <ul class="cards" id="weapon-list">
+      <li class="card" data-kind="weapon">
+        <details>
+          <summary><span class="title-text">1. Plasma Saw</span> <span class="meta">Obtained 1st · Melee</span></summary>
+          <div class="body">
+            <p>Melee cutting tool.</p>
+            <dl class="dl-box">
+              <div class="dl-row">
+                <dt>Primary</dt>
+                <dd>Diagonal slash that can stagger enemies. No secondary fire.</dd>
+              </div>
+              <div class="dl-row">
+                <dt>Close Encounters</dt>
+                <dd>Enemy scripted close encounters require mashing the attack button, which usually ends in enemy dismemberment with the saw.</dd>
+              </div>
+            </dl>
+          </div>
+        </details>
+      </li>
+
+      <li class="card" data-kind="weapon">
+        <details>
+          <summary><span class="title-text">2. Plasma Cutter</span> <span class="meta">Obtained 2nd · Sidearm</span></summary>
+          <div class="body">
+            <p>Precision mining sidearm and reliable all-around dismemberment tool.</p>
+            <ul class="specs">
+              <li class="spec-tag">Ammo: Plasma Energy</li>
+            </ul>
+            <dl class="dl-box">
+              <div class="dl-row">
+                <dt>Primary</dt>
+                <dd>Fires a focused horizontal energy beam.</dd>
+              </div>
+              <div class="dl-row">
+                <dt>Secondary</dt>
+                <dd>Rotates the firing orientation 90&deg; to fire a vertical energy beam.</dd>
+              </div>
+            </dl>
+          </div>
+        </details>
+      </li>
+
+      <li class="card" data-kind="weapon">
+        <details>
+          <summary><span class="title-text">3. Ripper</span> <span class="meta">Obtained 3rd · Chapter 3</span></summary>
+          <div class="body">
+            <p>Short-range saw blade launcher obtained in Chapter 3.</p>
+            <ul class="specs">
+              <li class="spec-tag">Ammo: Ripper Blades</li>
+              <li class="spec-tag">Obtained: Chapter 3</li>
+            </ul>
+            <dl class="dl-box">
+              <div class="dl-row">
+                <dt>Horizontal Orientation</dt>
+                <dd>Fires and suspends a spinning saw blade in front of Vandal to shred limbs at close range.</dd>
+              </div>
+              <div class="dl-row">
+                <dt>Vertical Orientation</dt>
+                <dd>Launches the spinning blade forward as a projectile.</dd>
+              </div>
+            </dl>
+          </div>
+        </details>
+      </li>
+
+      <li class="card" data-kind="weapon">
+        <details>
+          <summary><span class="title-text">4. Line Gun</span> <span class="meta">Obtained 4th · Wide Beam</span></summary>
+          <div class="body">
+            <p>Wide-beam heavy cutter.</p>
+            <ul class="specs">
+              <li class="spec-tag">Ammo: Line Racks</li>
+            </ul>
+            <dl class="dl-box">
+              <div class="dl-row">
+                <dt>Primary</dt>
+                <dd>Fires a wide horizontal energy beam capable of severing multiple limbs at once.</dd>
+              </div>
+              <div class="dl-row">
+                <dt>Secondary</dt>
+                <dd>Launches a timed explosive energy mine that detonates on enemy impact or after a short delay for heavy area damage.</dd>
+              </div>
+            </dl>
+          </div>
+        </details>
+      </li>
+
+      <li class="card" data-kind="weapon">
+        <details>
+          <summary><span class="title-text">5. Core Extractor</span> <span class="meta">Obtained 5th · Heavy</span></summary>
+          <div class="body">
+            <p>Heavy mining beam weapon.</p>
+            <ul class="specs">
+              <li class="spec-tag">Ammo: Core Energy</li>
+            </ul>
+            <dl class="dl-box">
+              <div class="dl-row">
+                <dt>Primary</dt>
+                <dd>Fires a concentrated short-to-mid-range energy blast.</dd>
+              </div>
+              <div class="dl-row">
+                <dt>Secondary</dt>
+                <dd>Fires a focused high-power cutting beam / alternate discharge.</dd>
+              </div>
+            </dl>
+          </div>
+        </details>
+      </li>
+
+      <li class="card" data-kind="weapon">
+        <details class="ios-only">
+          <summary><span class="title-text">6. Heavy Pulse Rifle</span> <span class="meta badge-ios">iOS ONLY</span></summary>
+          <div class="body">
+            <ul class="specs">
+              <li class="spec-tag warn">iOS ONLY · Unavailable in the Android-based PC port</li>
+              <li class="spec-tag">Store unlock (iOS): 50,000 Credits</li>
+              <li class="spec-tag">Ammo: Unlimited (overheat mechanic)</li>
+            </ul>
+            <p><strong>Availability warning:</strong> Exclusive to the iOS version (Store unlock: 50,000 Credits on iOS) and unavailable in the Android-based PC port.</p>
+            <p>Does not use ammo—instead, it has <strong>unlimited ammo</strong> governed by an <strong>overheating mechanism</strong>. Sustained fire builds heat and can overheat the rifle, rendering it unusable until it cools down.</p>
+            <dl class="dl-box">
+              <div class="dl-row">
+                <dt>Primary</dt>
+                <dd>Rapid-fire automatic pulse bursts (unlimited ammo; builds heat with sustained fire).</dd>
+              </div>
+              <div class="dl-row">
+                <dt>Secondary</dt>
+                <dd>Launches an explosive grenade / high-impact secondary burst (generates heavy heat).</dd>
+              </div>
+              <div class="dl-row">
+                <dt>Overheat Mechanism</dt>
+                <dd>Firing continuously overheats the weapon, rendering it unusable until it cools down.</dd>
+              </div>
+            </dl>
+          </div>
+        </details>
+      </li>
+    </ul>
+  </section>
+
+  <!-- 8. Enemies -->
+  <section class="guide-section" id="enemies" data-section="enemy" aria-labelledby="enemies-heading">
+    <h2 id="enemies-heading">Enemies</h2>
+    <p class="note">Necromorph types encountered in <em>Dead Space</em> (2011 mobile), with dismemberment and tactical tips.</p>
+
+    <h3>Standard Necromorphs</h3>
+    <ul class="cards" id="enemy-standard-list">
+      <li class="card" data-kind="enemy">
+        <details>
+          <summary><span class="title-text">Slasher</span> <span class="meta">Standard &amp; Enhanced</span></summary>
+          <div class="body">
+            <p>Charges with twin arm blades and often plays dead until you approach. Sever its legs to cripple its rush, then cut off its arms.</p>
+          </div>
+        </details>
+      </li>
+      <li class="card" data-kind="enemy">
+        <details>
+          <summary><span class="title-text">Leaper</span> <span class="meta">Standard &amp; Enhanced</span></summary>
+          <div class="body">
+            <p>Fast, scorpion-tailed climber that lunges across corridors and Zero-G surfaces. Use Stasis if rushed and slice off its arms to immobilize it.</p>
+          </div>
+        </details>
+      </li>
+      <li class="card" data-kind="enemy">
+        <details>
+          <summary><span class="title-text">Lurker</span> <span class="meta">Standard &amp; Enhanced</span></summary>
+          <div class="body">
+            <p>Crawls along walls and ceilings before deploying three barbed tentacles to fire quill volleys. Use horizontal shots to sever multiple tentacles at once.</p>
+          </div>
+        </details>
+      </li>
+      <li class="card" data-kind="enemy">
+        <details>
+          <summary><span class="title-text">Puker</span> <span class="meta">Ranged Acid</span></summary>
+          <div class="body">
+            <p>Spits corrosive bile that slows Vandal on impact and deals heavy close-range acid damage. Keep moving laterally, sever a leg to drop it, and finish off its arms.</p>
+          </div>
+        </details>
+      </li>
+      <li class="card" data-kind="enemy">
+        <details>
+          <summary><span class="title-text">Brute</span> <span class="meta">Armored Charger</span></summary>
+          <div class="body">
+            <p>Heavily armored from the front. Freeze it with Stasis, flank behind it, and target its exposed <strong>hind legs</strong> rather than wasting ammo on its armored torso.</p>
+          </div>
+        </details>
+      </li>
+      <li class="card" data-kind="enemy">
+        <details>
+          <summary><span class="title-text">Swarmers</span> <span class="meta">Pack / Ambush</span></summary>
+          <div class="body">
+            <p>Small leaping Necromorphs that spill out of ruptured Pregnants or crates. Clear groups quickly with wide Line Gun beams, Ripper blades, or stomps.</p>
+          </div>
+        </details>
+      </li>
+      <li class="card" data-kind="enemy">
+        <details>
+          <summary><span class="title-text">Exploder</span> <span class="meta">Explosive Sac</span></summary>
+          <div class="body">
+            <p>Carries a volatile glowing pustule. Shoot the sac from a safe distance to detonate it (and nearby enemies), or sever its arm cleanly to hurl the sac with Kinesis.</p>
+          </div>
+        </details>
+      </li>
+      <li class="card" data-kind="enemy">
+        <details>
+          <summary><span class="title-text">Pregnant</span> <span class="meta">Carrier</span></summary>
+          <div class="body">
+            <p>Swollen Necromorph carrying Swarmers inside its abdomen. Aim strictly for its arms and legs so you do not rupture its stomach and release the Swarmers.</p>
+          </div>
+        </details>
+      </li>
+    </ul>
+
+    <h3>Boss</h3>
+    <ul class="cards" id="enemy-boss-list">
+      <li class="card" data-kind="enemy">
+        <details>
+          <summary><span class="title-text">The Boss</span> <span class="meta">Final Boss</span></summary>
+          <div class="body">
+            <p>Massive Necromorph encountered at the end of Chapter 12. Strafe to avoid its tongue lash and projectile volleys, clear summoned Necromorphs for breathing room, and concentrate fire on the glowing yellow weak points on its chest, suspending tentacles, and head.</p>
+          </div>
+        </details>
+      </li>
+    </ul>
+  </section>
+
+  <!-- 9. Chapters -->
+  <section class="guide-section" id="chapters" data-section="chapter" aria-labelledby="chapters-heading">
+    <h2 id="chapters-heading">Chapters</h2>
+    <p class="note">The campaign spans <strong>12 chapters</strong>. Walkthrough notes and exact internal level mappings will be added as each chapter is verified in the PC port.</p>
+    <ul class="cards" id="chapter-list">
+      <li class="card" data-kind="chapter">
+        <details>
+          <summary><span class="title-text">Chapter 1 · Honorable Intentions</span> <span class="meta">Unmapped</span></summary>
+          <div class="body"><p>Walkthrough notes and internal level IDs coming soon.</p></div>
+        </details>
+      </li>
+      <li class="card" data-kind="chapter">
+        <details>
+          <summary><span class="title-text">Chapter 2 · Exit Wounds</span> <span class="meta">Unmapped</span></summary>
+          <div class="body"><p>Walkthrough notes and internal level IDs coming soon.</p></div>
+        </details>
+      </li>
+      <li class="card" data-kind="chapter">
+        <details>
+          <summary><span class="title-text">Chapter 3 · Willing Accomplice</span> <span class="meta">Unmapped</span></summary>
+          <div class="body">
+            <ul class="bullets">
+              <li>First chapter where the Store and Bench are available.</li>
+              <li>The Ripper is obtained in this chapter.</li>
+            </ul>
+            <p>Walkthrough notes and internal level IDs coming soon.</p>
+          </div>
+        </details>
+      </li>
+      <li class="card" data-kind="chapter">
+        <details>
+          <summary><span class="title-text">Chapter 4 · Identity Crisis</span> <span class="meta">Unmapped</span></summary>
+          <div class="body"><p>Walkthrough notes and internal level IDs coming soon.</p></div>
+        </details>
+      </li>
+      <li class="card" data-kind="chapter">
+        <details>
+          <summary><span class="title-text">Chapter 5 · Leaving Traces</span> <span class="meta">Unmapped</span></summary>
+          <div class="body"><p>Walkthrough notes and internal level IDs coming soon.</p></div>
+        </details>
+      </li>
+      <li class="card" data-kind="chapter">
+        <details>
+          <summary><span class="title-text">Chapter 6 · Lumbering Beast</span> <span class="meta">Unmapped</span></summary>
+          <div class="body"><p>Walkthrough notes and internal level IDs coming soon.</p></div>
+        </details>
+      </li>
+      <li class="card" data-kind="chapter">
+        <details>
+          <summary><span class="title-text">Chapter 7 · Bounds and Leaps</span> <span class="meta">Unmapped</span></summary>
+          <div class="body"><p>Walkthrough notes and internal level IDs coming soon.</p></div>
+        </details>
+      </li>
+      <li class="card" data-kind="chapter">
+        <details>
+          <summary><span class="title-text">Chapter 8 · Encroachment</span> <span class="meta">Unmapped</span></summary>
+          <div class="body"><p>Walkthrough notes and internal level IDs coming soon.</p></div>
+        </details>
+      </li>
+      <li class="card" data-kind="chapter">
+        <details>
+          <summary><span class="title-text">Chapter 9 · Trading Up</span> <span class="meta">Unmapped</span></summary>
+          <div class="body"><p>Walkthrough notes and internal level IDs coming soon.</p></div>
+        </details>
+      </li>
+      <li class="card" data-kind="chapter">
+        <details>
+          <summary><span class="title-text">Chapter 10 · Reversal</span> <span class="meta">Unmapped</span></summary>
+          <div class="body"><p>Walkthrough notes and internal level IDs coming soon.</p></div>
+        </details>
+      </li>
+      <li class="card" data-kind="chapter">
+        <details>
+          <summary><span class="title-text">Chapter 11 · Acute Psychosis</span> <span class="meta">Unmapped</span></summary>
+          <div class="body"><p>Walkthrough notes and internal level IDs coming soon.</p></div>
+        </details>
+      </li>
+      <li class="card" data-kind="chapter">
+        <details>
+          <summary><span class="title-text">Chapter 12 · Yesterday's Problem</span> <span class="meta">Unmapped</span></summary>
+          <div class="body"><p>Walkthrough notes and internal level IDs coming soon.</p></div>
+        </details>
+      </li>
+    </ul>
+  </section>
+
+  <!-- 10. Internal areas & levels -->
+  <section class="guide-section" id="internal-areas" data-section="area" aria-labelledby="areas-heading">
+    <h2 id="areas-heading">Internal areas &amp; levels</h2>
+    <p class="note">The game's save files list <strong>22 levels</strong> total. Below are the <strong>6 confirmed internal areas</strong> so far; they will be merged into the chapter cards above once their boundaries are verified.</p>
+    <ul class="cards" id="area-list">
+      <li class="card" data-kind="area">
+        <details>
+          <summary><span class="title-text">Area 01 · gov</span> <span class="meta">3 levels seen</span></summary>
+          <div class="body">
+            <p>Where the game starts.</p>
+            <ul class="levels">
+              <li><code>01_gov_01</code></li>
+              <li><code>01_gov_02</code></li>
+              <li><code>01_gov_03</code></li>
+            </ul>
+          </div>
+        </details>
+      </li>
+      <li class="card" data-kind="area">
+        <details>
+          <summary><span class="title-text">Area 02 · mines</span> <span class="meta">1 level seen</span></summary>
+          <div class="body">
+            <ul class="levels">
+              <li><code>02_mines_01</code></li>
+            </ul>
+          </div>
+        </details>
+      </li>
+      <li class="card" data-kind="area">
+        <details>
+          <summary><span class="title-text">Area 03 · water</span> <span class="meta">2 levels seen</span></summary>
+          <div class="body">
+            <ul class="levels">
+              <li><code>03_water_01</code></li>
+              <li><code>03_water_02</code></li>
+            </ul>
+          </div>
+        </details>
+      </li>
+      <li class="card" data-kind="area">
+        <details>
+          <summary><span class="title-text">Area 04 · food</span> <span class="meta">1 level seen</span></summary>
+          <div class="body">
+            <ul class="levels">
+              <li><code>04_food_01</code></li>
+            </ul>
+          </div>
+        </details>
+      </li>
+      <li class="card" data-kind="area">
+        <details>
+          <summary><span class="title-text">Area 05 · tube</span> <span class="meta">1 level seen</span></summary>
+          <div class="body">
+            <ul class="levels">
+              <li><code>05_tube_01</code></li>
+            </ul>
+          </div>
+        </details>
+      </li>
+      <li class="card" data-kind="area">
+        <details>
+          <summary><span class="title-text">Area 06 · reactor</span> <span class="meta">2 levels seen</span></summary>
+          <div class="body">
+            <ul class="levels">
+              <li><code>06_reactor_01</code></li>
+              <li><code>06_reactor_02</code></li>
+            </ul>
+          </div>
+        </details>
+      </li>
+    </ul>
+  </section>
+
+  <p id="none" hidden>No section, card, store item, or control binding matches that search.</p>
+</main>
+
+<footer>
+  <p>This is an unofficial fan project and is not affiliated with or endorsed by Electronic Arts. Dead Space is a trademark of Electronic Arts Inc. The port contains no game data: you supply your own copy of the Android game.</p>
+  <p>Reference material adapted from the <a href="https://deadspace.fandom.com/wiki/Dead_Space:_Sabotage" rel="noopener">Dead Space Wiki on Fandom</a>, licensed under <a href="https://creativecommons.org/licenses/by-sa/3.0/" rel="noopener">CC-BY-SA 3.0</a>.</p>
+  <p><a href="https://github.com/dafioram/dead-space-mobile-pc/releases">Downloads</a> · <a href="https://github.com/dafioram/dead-space-mobile-pc/issues">Report a problem</a> · <a href="https://github.com/dafioram/dead-space-mobile-pc/edit/main/docs/player-guide/index.html">Edit this guide</a></p>
+</footer>
+</div>
+
+<script>
+(function () {
+  try {
+    var q = document.getElementById('q');
+    var cards = [].slice.call(document.querySelectorAll('.card'));
+    var sections = [].slice.call(document.querySelectorAll('.guide-section'));
+    var pills = [].slice.call(document.querySelectorAll('.pill'));
+    var navLinks = [].slice.call(document.querySelectorAll('nav a[href^="#"]'));
+    var spoilers = [].slice.call(document.querySelectorAll('.spoiler'));
+
+    var storeRows = [].slice.call(document.querySelectorAll('#store-table tbody tr'));
+    var storeTableBlock = document.getElementById('store-table-block');
+
+    var kbRows = [].slice.call(document.querySelectorAll('#kb-controls-table tbody tr'));
+    var kbTableBlock = document.getElementById('kb-table-block');
+
+    var padRows = [].slice.call(document.querySelectorAll('#pad-controls-table tbody tr'));
+    var padTableBlock = document.getElementById('pad-table-block');
+
+    var controlNotes = [].slice.call(document.querySelectorAll('.control-note'));
+    var controlNotesBlock = document.getElementById('control-notes-block');
+
+    var count = document.getElementById('count');
+    var none = document.getElementById('none');
+    var toggle = document.getElementById('toggle');
+
+    var activeFilter = 'all';
+
+    /**
+     * Return lowercase searchable text for an element while excluding
+     * unrevealed spoiler text so hidden spoilers do not leak via search.
+     */
+    function getSearchableText(el) {
+      var clone = el.cloneNode(true);
+      var hiddenSpoilers = clone.querySelectorAll('.spoiler[aria-expanded="false"] .spoiler-text');
+      for (var i = 0; i < hiddenSpoilers.length; i++) {
+        hiddenSpoilers[i].textContent = '';
+      }
+      return clone.textContent.toLowerCase();
+    }
+
+    /**
+     * Filter table rows by section visibility and search term,
+     * hiding the enclosing table block when zero rows match.
+     */
+    function filterTable(rows, block, inFilter, term) {
+      var shown = 0;
+      rows.forEach(function (tr) {
+        var hit = inFilter && (!term || tr.textContent.toLowerCase().indexOf(term) !== -1);
+        tr.hidden = !hit;
+        if (hit) shown++;
+      });
+      if (block) block.hidden = (shown === 0);
+      return shown;
+    }
+
+    /**
+     * Apply the active section filter pill and live search query across
+     * all cards, overview panels, Store Purchases table, and Controls tables.
+     */
+    function update() {
+      var term = q.value.trim().toLowerCase();
+      var shownCards = 0;
+      var matchedCards = 0;
+      var sectionCardCounts = {};
+
+      // Filter expandable <details> cards
+      cards.forEach(function (li) {
+        var kind = li.getAttribute('data-kind');
+        var inFilter = (activeFilter === 'all' || kind === activeFilter);
+        var hit = inFilter && (!term || getSearchableText(li).indexOf(term) !== -1);
+        li.hidden = !hit;
+        if (inFilter) matchedCards++;
+        if (hit) {
+          shownCards++;
+          sectionCardCounts[kind] = (sectionCardCounts[kind] || 0) + 1;
+        }
+      });
+
+      // Filter Store Purchases table rows
+      var upgradesInFilter = (activeFilter === 'all' || activeFilter === 'upgrade');
+      var shownStoreRows = filterTable(storeRows, storeTableBlock, upgradesInFilter, term);
+
+      // Filter Controls tables and Control Notes cards
+      var controlsInFilter = (activeFilter === 'all' || activeFilter === 'control');
+      var shownKbRows = filterTable(kbRows, kbTableBlock, controlsInFilter, term);
+      var shownPadRows = filterTable(padRows, padTableBlock, controlsInFilter, term);
+      var shownControlRows = shownKbRows + shownPadRows;
+
+      var shownControlNotes = 0;
+      controlNotes.forEach(function (note) {
+        var hit = controlsInFilter && (!term || note.textContent.toLowerCase().indexOf(term) !== -1);
+        note.hidden = !hit;
+        if (hit) shownControlNotes++;
+      });
+      if (controlNotesBlock) controlNotesBlock.hidden = (shownControlNotes === 0);
+
+      // Show or hide sections cleanly
+      var overviewMatched = false;
+      var ngPlusMatched = false;
+
+      sections.forEach(function (sec) {
+        var secKind = sec.getAttribute('data-section');
+        var secInFilter = (activeFilter === 'all' || secKind === activeFilter);
+
+        if (secKind === 'overview') {
+          var showOverview = secInFilter && (!term || sec.textContent.toLowerCase().indexOf(term) !== -1);
+          sec.hidden = !showOverview;
+          if (showOverview) overviewMatched = true;
+          return;
+        }
+
+        if (secKind === 'ng-plus') {
+          var showNgPlus = secInFilter && (!term || sec.textContent.toLowerCase().indexOf(term) !== -1);
+          sec.hidden = !showNgPlus;
+          if (showNgPlus) ngPlusMatched = true;
+          return;
+        }
+
+        var hasCards = (sectionCardCounts[secKind] || 0) > 0;
+        var hasStoreTable = (secKind === 'upgrade' && shownStoreRows > 0);
+        var hasControlsContent = (secKind === 'control' && (shownControlRows > 0 || shownControlNotes > 0));
+        sec.hidden = !(secInFilter && (hasCards || hasStoreTable || hasControlsContent));
+      });
+
+      // Live status count
+      var totalControlRows = kbRows.length + padRows.length;
+      var totalMatches =
+        shownCards +
+        shownStoreRows +
+        shownControlRows +
+        shownControlNotes +
+        (overviewMatched ? 1 : 0) +
+        (ngPlusMatched ? 1 : 0);
+
+      if (activeFilter === 'all') {
+        if (term) {
+          var extras = [];
+          if (overviewMatched) extras.push('Game style');
+          if (ngPlusMatched) extras.push('New Game+');
+          count.textContent =
+            'Matches: ' + shownCards + ' cards, ' +
+            shownStoreRows + ' store items, ' +
+            shownControlRows + ' control bindings' +
+            (extras.length ? ' (+ ' + extras.join(', ') + ')' : '');
+        } else {
+          count.textContent =
+            'Showing all ' + cards.length + ' cards, ' +
+            storeRows.length + ' store items, and ' +
+            totalControlRows + ' control bindings';
+        }
+      } else if (activeFilter === 'overview') {
+        count.textContent = overviewMatched ? 'Showing Game style overview' : 'No match in Game style';
+      } else if (activeFilter === 'ng-plus') {
+        count.textContent = ngPlusMatched ? 'Showing New Game+ (NG+) details' : 'No match in New Game+';
+      } else if (activeFilter === 'upgrade') {
+        count.textContent =
+          'Showing ' + shownCards + ' of ' + matchedCards + ' upgrade cards and ' +
+          shownStoreRows + ' of ' + storeRows.length + ' store items';
+      } else if (activeFilter === 'control') {
+        count.textContent =
+          'Showing ' + shownKbRows + ' of ' + kbRows.length + ' keyboard/mouse bindings and ' +
+          shownPadRows + ' of ' + padRows.length + ' controller bindings';
+      } else {
+        count.textContent = 'Showing ' + shownCards + ' of ' + matchedCards + ' cards in this section';
+      }
+
+      none.hidden = (totalMatches !== 0);
+    }
+
+    // Live search input
+    q.addEventListener('input', update);
+
+    // Expand / Collapse all <details> cards
+    toggle.addEventListener('click', function () {
+      var open = toggle.getAttribute('aria-pressed') !== 'true';
+      cards.forEach(function (li) {
+        var d = li.querySelector('details');
+        if (d) d.open = open;
+      });
+      toggle.setAttribute('aria-pressed', String(open));
+      toggle.textContent = open ? 'Collapse all' : 'Expand all';
+    });
+
+    // Section filter pills
+    pills.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        activeFilter = btn.getAttribute('data-filter');
+        pills.forEach(function (p) {
+          p.setAttribute('aria-pressed', String(p === btn));
+        });
+        update();
+      });
+    });
+
+    // Accessible click/keyboard spoiler toggle
+    spoilers.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var next = btn.getAttribute('aria-expanded') !== 'true';
+        btn.setAttribute('aria-expanded', String(next));
+        btn.setAttribute(
+          'aria-label',
+          next
+            ? "Spoiler revealed: click to hide Vandal's real name"
+            : "Spoiler: click to reveal Vandal's real name"
+        );
+      });
+    });
+
+    // Reveal a linked section even when search or a section filter hid it.
+    function revealSection(hash) {
+      var target = document.getElementById(hash.slice(1));
+      var section = target && target.closest('.guide-section');
+      if (!section) return;
+      activeFilter = 'all';
+      q.value = '';
+      pills.forEach(function (p) {
+        p.setAttribute('aria-pressed', String(p.getAttribute('data-filter') === 'all'));
+      });
+      update();
+      navLinks.forEach(function (a) {
+        a.removeAttribute('aria-current');
+        if (a.hash === '#' + section.id) a.setAttribute('aria-current', 'location');
+      });
+    }
+
+    // Include in-content section links, not only the top navigation.
+    document.querySelectorAll('a[href^="#"]').forEach(function (link) {
+      link.addEventListener('click', function () { revealSection(link.hash); });
+    });
+    window.addEventListener('hashchange', function () {
+      revealSection(location.hash);
+      var target = document.getElementById(location.hash.slice(1));
+      if (target) target.scrollIntoView();
+    });
+
+    update();
+    revealSection(location.hash);
+    document.querySelector('.controls-bar').hidden = false;
+  } catch (err) {
+    if (typeof console !== 'undefined' && console.error) {
+      console.error('Guide script error:', err);
+    }
+  }
+})();
+</script>
+</body>
+</html>

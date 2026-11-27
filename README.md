@@ -55,6 +55,12 @@ See [APK support](docs/APK_IMPORT.md).
 More detail (updating, uninstalling, portable mode, isolated APK testing, Linux notes):
 [docs/INSTALL.md](docs/INSTALL.md).
 
+## Player guide
+
+Read the [online player guide](https://dafioram.github.io/dead-space-mobile-pc/) for controls,
+saving, upgrades, weapons and enemies. The guide is a work in progress.
+Hosting and editing instructions: [docs/PLAYER_GUIDE.md](docs/PLAYER_GUIDE.md).
+
 ## Saves
 
 Saves and settings live in `userdata/` beside the executable. Close the game and back up the whole

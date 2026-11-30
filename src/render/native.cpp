@@ -1,5 +1,6 @@
 #include "render/native.h"
 #include "host_file.h"
+#include "render/gl_caps.h"
 #include "render/vertex_prep.h"
 
 #include <SDL.h>
@@ -146,7 +147,9 @@ struct TexMeta {
 };
 std::unordered_map<GLuint, TexMeta> g_tex_meta;
 int g_aniso = 1, g_max_aniso = 1;
-bool g_samplers_ok = false, g_clip_ok = false, g_revz_wanted = true;
+bool g_aniso_ok = false, g_samplers_ok = false, g_clip_ok = false, g_revz_wanted = true;
+int g_max_tex_size = 0;
+int g_shadow_size = 2048, g_tile_size = 1024, g_bake_size = 512;
 std::unordered_map<u64, GLuint> g_samplers;  // packed parameters -> sampler object
 int g_legacy_unit = 0;                       // the game's active texture unit (restored after a draw)
 
@@ -165,7 +168,7 @@ GLuint sampler_for(GLenum min_f, GLenum mag_f, GLenum ws, GLenum wt, int aniso) 
     p_glSamplerParameteri(s, GL_TEXTURE_MAG_FILTER, GLint(mag_f));
     p_glSamplerParameteri(s, GL_TEXTURE_WRAP_S, GLint(ws));
     p_glSamplerParameteri(s, GL_TEXTURE_WRAP_T, GLint(wt));
-    p_glSamplerParameterf(s, k_TEXTURE_MAX_ANISOTROPY, float(std::max(1, aniso)));
+    if (g_aniso_ok && aniso > 1) p_glSamplerParameterf(s, k_TEXTURE_MAX_ANISOTROPY, float(aniso));
     g_samplers[key] = s;
     return s;
 }
@@ -888,7 +891,7 @@ float tile_light(int t, vec3 p, vec3 n, vec3 ldn) {
     vec2 org = vec2(float(t - (t / 4) * 4), float(t / 4));
     vec2 tuv = (org + s.xy * 0.5 + 0.5) * vec2(0.25, 1.0 / 6.0);
     float z = s.z * 0.5 + 0.5 - 0.0004, lit = 0.0;
-    vec2 px = vec2(0.7 / 4096.0, 0.7 / 6144.0);
+    vec2 px = 0.7 / max(vec2(textureSize(u_atlas, 0)), vec2(1.0));
     for (int k = 0; k < 8; k++) {
         float a = float(k) * 0.7853982 + 0.3, r = (k - (k / 2) * 2) == 0 ? 2.2 : 1.1;
         lit += step(z, texture(u_atlas, tuv + px * vec2(cos(a), sin(a)) * r).r);
@@ -909,7 +912,7 @@ float bake_light(int b, int t, vec3 p, vec3 n, vec3 ldn) {
     float z = s.z * 0.5 + 0.5 - 0.0006, lit = 0.0;
     vec2 org = vec2(float(b - (b / 16) * 16), float(b / 16));
     vec2 tuv = (org + s.xy * 0.5 + 0.5) * vec2(1.0 / 16.0, 1.0 / 8.0);
-    vec2 px = vec2(0.7 / 8192.0, 0.7 / 4096.0);
+    vec2 px = 0.7 / max(vec2(textureSize(u_batlas, 0)), vec2(1.0));
     for (int k = 0; k < 6; k++) {
         float a = float(k) * 1.0471976 + 0.3, r = (k - (k / 2) * 2) == 0 ? 1.6 : 0.8;
         lit += step(z, texture(u_batlas, tuv + px * vec2(cos(a), sin(a)) * r).r);
@@ -918,7 +921,7 @@ float bake_light(int b, int t, vec3 p, vec3 n, vec3 ldn) {
     if (t >= 0) {
         vec2 torg = vec2(float(t - (t / 4) * 4), float(t / 4));
         vec2 uv2 = (torg + s.xy * 0.5 + 0.5) * vec2(0.25, 1.0 / 6.0);
-        vec2 px2 = vec2(0.7 / 4096.0, 0.7 / 6144.0);
+        vec2 px2 = 0.7 / max(vec2(textureSize(u_atlas, 0)), vec2(1.0));
         float dyn = 0.0;
         for (int k = 0; k < 4; k++) {
             float a = float(k) * 1.5707963 + 0.3;
@@ -1207,66 +1210,73 @@ bool post_init() {
     ok &= make_target(g_nrm, w, h, 0x8059 /*RGB10_A2*/);
     ok &= make_target(g_veil, w, h);
     ok &= make_target(g_av[0], w / 8, h / 8) && make_target(g_av[1], w / 64, h / 64) && make_target(g_av[2], 4, 4) && make_target(g_av[3], 1, 1);
-    // shadow map: depth only
-    glGenTextures(1, &g_shmap);
-    glBindTexture(GL_TEXTURE_2D, g_shmap);
-    glTexImage2D(GL_TEXTURE_2D, 0, 0x81A6 /*DEPTH_COMPONENT24*/, kShadowSize, kShadowSize, 0, 0x1902 /*DEPTH_COMPONENT*/, GL_UNSIGNED_INT, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
-    p_glGenFramebuffers(1, &g_shfbo);
-    p_glBindFramebuffer(GL_FRAMEBUFFER, g_shfbo);
-    p_glFramebufferTexture2D(GL_FRAMEBUFFER, 0x8D00 /*DEPTH_ATTACHMENT*/, GL_TEXTURE_2D, g_shmap, 0);
-    glDrawBuffer(GL_NONE);
-    glReadBuffer(GL_NONE);
-    g_shadow_ok = p_glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-    glGenTextures(1, &g_atlas);
-    glBindTexture(GL_TEXTURE_2D, g_atlas);
-    glTexImage2D(GL_TEXTURE_2D, 0, 0x81A6 /*DEPTH_COMPONENT24*/, kTileSize * 4, kTileSize * 6, 0, 0x1902 /*DEPTH_COMPONENT*/, GL_UNSIGNED_INT, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
-    p_glGenFramebuffers(1, &g_atlas_fbo);
-    p_glBindFramebuffer(GL_FRAMEBUFFER, g_atlas_fbo);
-    p_glFramebufferTexture2D(GL_FRAMEBUFFER, 0x8D00 /*DEPTH_ATTACHMENT*/, GL_TEXTURE_2D, g_atlas, 0);
-    glDrawBuffer(GL_NONE);
-    glReadBuffer(GL_NONE);
-    g_atlas_ok = p_glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-    // a second atlas keeps each map's depth of the still scene; a depth-only program draws that scene
-    glGenTextures(1, &g_satlas);
-    glBindTexture(GL_TEXTURE_2D, g_satlas);
-    glTexImage2D(GL_TEXTURE_2D, 0, 0x81A6 /*DEPTH_COMPONENT24*/, kBakeSize * kBakeCols, kBakeSize * kBakeRows, 0, 0x1902 /*DEPTH_COMPONENT*/, GL_UNSIGNED_INT, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glGenTextures(1, &g_bmat_tex);
-    glBindTexture(GL_TEXTURE_2D, g_bmat_tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, 0x8814 /*RGBA32F*/, 5, kBakes, 0, GL_RGBA, GL_FLOAT, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    p_glGenFramebuffers(1, &g_satlas_fbo);
-    p_glBindFramebuffer(GL_FRAMEBUFFER, g_satlas_fbo);
-    p_glFramebufferTexture2D(GL_FRAMEBUFFER, 0x8D00 /*DEPTH_ATTACHMENT*/, GL_TEXTURE_2D, g_satlas, 0);
-    glDrawBuffer(GL_NONE);
-    glReadBuffer(GL_NONE);
-    g_atlas_ok = g_atlas_ok && p_glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-    {
-        GLuint v = compile(GL_VERTEX_SHADER, "#version 130\nin vec3 a_p;\nuniform mat4 u_m;\nvoid main() { gl_Position = u_m * vec4(a_p, 1.0); }\n");
-        GLuint f = compile(GL_FRAGMENT_SHADER, "#version 130\nvoid main() {}\n");
-        if (v && f) {
-            g_p_depth = p_glCreateProgram();
-            p_glAttachShader(g_p_depth, v);
-            p_glAttachShader(g_p_depth, f);
-            p_glBindAttribLocation(g_p_depth, 0, "a_p");
-            p_glLinkProgram(g_p_depth);
-            GLint linked = 0;
-            p_glGetProgramiv(g_p_depth, GL_LINK_STATUS, &linked);
-            if (!linked) g_p_depth = 0;
+    // shadow map: depth only (sized to GL_MAX_TEXTURE_SIZE)
+    g_shadow_ok = false;
+    if (g_shadow_size > 0 && p_glClearBufferfv) {
+        glGenTextures(1, &g_shmap);
+        glBindTexture(GL_TEXTURE_2D, g_shmap);
+        glTexImage2D(GL_TEXTURE_2D, 0, 0x81A6 /*DEPTH_COMPONENT24*/, g_shadow_size, g_shadow_size, 0, 0x1902 /*DEPTH_COMPONENT*/, GL_UNSIGNED_INT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
+        p_glGenFramebuffers(1, &g_shfbo);
+        p_glBindFramebuffer(GL_FRAMEBUFFER, g_shfbo);
+        p_glFramebufferTexture2D(GL_FRAMEBUFFER, 0x8D00 /*DEPTH_ATTACHMENT*/, GL_TEXTURE_2D, g_shmap, 0);
+        glDrawBuffer(GL_NONE);
+        glReadBuffer(GL_NONE);
+        g_shadow_ok = p_glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    }
+    g_atlas_ok = false;
+    if (g_tile_size > 0 && g_bake_size > 0 && p_glClearBufferfv) {
+        glGenTextures(1, &g_atlas);
+        glBindTexture(GL_TEXTURE_2D, g_atlas);
+        glTexImage2D(GL_TEXTURE_2D, 0, 0x81A6 /*DEPTH_COMPONENT24*/, g_tile_size * 4, g_tile_size * 6, 0, 0x1902 /*DEPTH_COMPONENT*/, GL_UNSIGNED_INT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
+        p_glGenFramebuffers(1, &g_atlas_fbo);
+        p_glBindFramebuffer(GL_FRAMEBUFFER, g_atlas_fbo);
+        p_glFramebufferTexture2D(GL_FRAMEBUFFER, 0x8D00 /*DEPTH_ATTACHMENT*/, GL_TEXTURE_2D, g_atlas, 0);
+        glDrawBuffer(GL_NONE);
+        glReadBuffer(GL_NONE);
+        g_atlas_ok = p_glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        // a second atlas keeps each map's depth of the still scene; a depth-only program draws that scene
+        glGenTextures(1, &g_satlas);
+        glBindTexture(GL_TEXTURE_2D, g_satlas);
+        glTexImage2D(GL_TEXTURE_2D, 0, 0x81A6 /*DEPTH_COMPONENT24*/, g_bake_size * kBakeCols, g_bake_size * kBakeRows, 0, 0x1902 /*DEPTH_COMPONENT*/, GL_UNSIGNED_INT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glGenTextures(1, &g_bmat_tex);
+        glBindTexture(GL_TEXTURE_2D, g_bmat_tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, 0x8814 /*RGBA32F*/, 5, kBakes, 0, GL_RGBA, GL_FLOAT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        p_glGenFramebuffers(1, &g_satlas_fbo);
+        p_glBindFramebuffer(GL_FRAMEBUFFER, g_satlas_fbo);
+        p_glFramebufferTexture2D(GL_FRAMEBUFFER, 0x8D00 /*DEPTH_ATTACHMENT*/, GL_TEXTURE_2D, g_satlas, 0);
+        glDrawBuffer(GL_NONE);
+        glReadBuffer(GL_NONE);
+        g_atlas_ok = g_atlas_ok && p_glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        {
+            GLuint v = compile(GL_VERTEX_SHADER, "#version 130\nin vec3 a_p;\nuniform mat4 u_m;\nvoid main() { gl_Position = u_m * vec4(a_p, 1.0); }\n");
+            GLuint f = compile(GL_FRAGMENT_SHADER, "#version 130\nvoid main() {}\n");
+            if (v && f) {
+                g_p_depth = p_glCreateProgram();
+                p_glAttachShader(g_p_depth, v);
+                p_glAttachShader(g_p_depth, f);
+                p_glBindAttribLocation(g_p_depth, 0, "a_p");
+                p_glLinkProgram(g_p_depth);
+                GLint linked = 0;
+                p_glGetProgramiv(g_p_depth, GL_LINK_STATUS, &linked);
+                if (!linked) g_p_depth = 0;
+            }
+            p_glGenVertexArrays(1, &g_svao);
+            p_glGenBuffers(1, &g_svbo);
+            p_glGenBuffers(1, &g_sibo);
         }
-        p_glGenVertexArrays(1, &g_svao);
-        p_glGenBuffers(1, &g_svbo);
-        p_glGenBuffers(1, &g_sibo);
+        g_atlas_ok = g_atlas_ok && g_p_depth != 0;
     }
     if (!g_atlas_ok) LOGW("shadows: light shadow atlas incomplete; lights cast no mapped shadows");
     if (!g_shadow_ok) LOGW("shadows: shadow map framebuffer incomplete; disabled");
@@ -3032,9 +3042,9 @@ void assign_tiles() {
                 }
             }
             g_facing[k.id] = {k.dir[0], k.dir[1], k.dir[2]};
-            const int vx = (i % kBakeCols) * kBakeSize, vy = (i / kBakeCols) * kBakeSize;
-            glViewport(vx, vy, kBakeSize, kBakeSize);
-            glScissor(vx, vy, kBakeSize, kBakeSize);
+            const int vx = (i % kBakeCols) * g_bake_size, vy = (i / kBakeCols) * g_bake_size;
+            glViewport(vx, vy, g_bake_size, g_bake_size);
+            glScissor(vx, vy, g_bake_size, g_bake_size);
             p_glClearBufferfv(GL_DEPTH, 0, &one);
             draw_still_scene(k);
             k.dirty = false;
@@ -3051,9 +3061,9 @@ void assign_tiles() {
         Tile& t = g_tiles[i];
         if (!t.present) continue;
         if (owner[i] && owner[i]->bake >= 0) t.w2c = g_bakes[owner[i]->bake].w2c;  // (it may just have been turned)
-        const int vx = (i % 4) * kTileSize, vy = (i / 4) * kTileSize;
-        glViewport(vx, vy, kTileSize, kTileSize);
-        glScissor(vx, vy, kTileSize, kTileSize);
+        const int vx = (i % 4) * g_tile_size, vy = (i / 4) * g_tile_size;
+        glViewport(vx, vy, g_tile_size, g_tile_size);
+        glScissor(vx, vy, g_tile_size, g_tile_size);
         p_glClearBufferfv(GL_DEPTH, 0, &one);
         if (t.rotating && !g_sidx.empty()) draw_still_scene(t);
         g_tile_from_eye[i] = t.w2c * g_view_inv;
@@ -3105,7 +3115,7 @@ void tile_pass(GLenum mode, GLsizei count) {
     for (int t = 0; t < kTiles; t++) {
         const Tile& tl = g_tiles[t];
         if (!tl.present || !box_in_reach(g_mesh_lo, g_mesh_hi, tl.pos, tl.radius + 1.0f)) continue;
-        glViewport((t % 4) * kTileSize, (t / 4) * kTileSize, kTileSize, kTileSize);
+        glViewport((t % 4) * g_tile_size, (t / 4) * g_tile_size, g_tile_size, g_tile_size);
         Mat4 m = g_tile_from_eye[t] * g_mv.top();
         p_glUniformMatrix4fv(u_mvp, 1, GL_FALSE, m.m);
         glDrawElements(mode, count, GL_UNSIGNED_SHORT, nullptr);
@@ -3122,7 +3132,7 @@ void shadow_pass(GLenum mode, GLsizei count) {
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fb);
     glGetIntegerv(GL_VIEWPORT, vp);
     p_glBindFramebuffer(GL_FRAMEBUFFER, g_shfbo);
-    glViewport(0, 0, kShadowSize, kShadowSize);
+    glViewport(0, 0, g_shadow_size, g_shadow_size);
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_BLEND);
     glDisable(GL_CULL_FACE);
@@ -3203,20 +3213,62 @@ bool init() {
     if (!ok) return false;
     ok &= load(p_glGenerateMipmap, "glGenerateMipmap");
     if (!ok) return false;
-    // optional features (missing ones only switch the matching enhancement off)
+    // Optional features: gate on actual GL version / extensions because Mesa GLX
+    // returns non-null dispatch stubs from SDL_GL_GetProcAddress even when the
+    // active context does not support the entry point.
+    gl_caps::Inputs caps_in{};
+    gl_caps::parse_gl_version(reinterpret_cast<const char*>(glGetString(GL_VERSION)), caps_in.gl_major, caps_in.gl_minor);
+    if (!gl_caps::version_at_least(caps_in.gl_major, caps_in.gl_minor, 3, 0)) {
+        LOGW("native renderer: host OpenGL %d.%d is below 3.0; using legacy path", caps_in.gl_major, caps_in.gl_minor);
+        return false;
+    }
     p_glGenSamplers = reinterpret_cast<PFNGLGENSAMPLERSPROC>(SDL_GL_GetProcAddress("glGenSamplers"));
     p_glBindSampler = reinterpret_cast<PFNGLBINDSAMPLERPROC>(SDL_GL_GetProcAddress("glBindSampler"));
     p_glSamplerParameteri = reinterpret_cast<PFN_SamplerParameteri>(SDL_GL_GetProcAddress("glSamplerParameteri"));
     p_glSamplerParameterf = reinterpret_cast<PFN_SamplerParameterf>(SDL_GL_GetProcAddress("glSamplerParameterf"));
-    g_samplers_ok = p_glGenSamplers && p_glBindSampler && p_glSamplerParameteri && p_glSamplerParameterf;
+    caps_in.have_sampler_procs = p_glGenSamplers && p_glBindSampler && p_glSamplerParameteri && p_glSamplerParameterf;
+    caps_in.ext_sampler_objects = SDL_GL_ExtensionSupported("GL_ARB_sampler_objects") == SDL_TRUE;
+
     p_glClipControl = reinterpret_cast<PFNGLCLIPCONTROLPROC>(SDL_GL_GetProcAddress("glClipControl"));
-    g_clip_ok = p_glClipControl != nullptr;
-    if (g_samplers_ok) {
-        GLfloat m = 1;
+    caps_in.have_clip_proc = p_glClipControl != nullptr;
+    caps_in.ext_clip_control = SDL_GL_ExtensionSupported("GL_ARB_clip_control") == SDL_TRUE;
+
+    caps_in.ext_aniso = SDL_GL_ExtensionSupported("GL_ARB_texture_filter_anisotropic") == SDL_TRUE ||
+                        SDL_GL_ExtensionSupported("GL_EXT_texture_filter_anisotropic") == SDL_TRUE;
+    if (caps_in.ext_aniso || gl_caps::version_at_least(caps_in.gl_major, caps_in.gl_minor, 4, 6)) {
+        while (glGetError() != GL_NO_ERROR) {}
+        GLfloat m = 1.0f;
         glGetFloatv(k_MAX_TEXTURE_MAX_ANISOTROPY, &m);
-        if (glGetError() != GL_NO_ERROR) m = 1;
-        g_max_aniso = std::clamp(int(m), 1, 16);
+        if (glGetError() == GL_NO_ERROR) caps_in.reported_max_aniso = m;
     }
+
+    p_glDrawBuffers = reinterpret_cast<PFNGLDRAWBUFFERSPROC>(SDL_GL_GetProcAddress("glDrawBuffers"));
+    p_glClearBufferfv = reinterpret_cast<PFNGLCLEARBUFFERFVPROC>(SDL_GL_GetProcAddress("glClearBufferfv"));
+    p_glBindFragDataLocation = reinterpret_cast<PFNGLBINDFRAGDATALOCATIONPROC>(SDL_GL_GetProcAddress("glBindFragDataLocation"));
+    p_glUniformMatrix3fv = reinterpret_cast<PFNGLUNIFORMMATRIX3FVPROC>(SDL_GL_GetProcAddress("glUniformMatrix3fv"));
+    caps_in.have_gbuf_procs = p_glDrawBuffers && p_glClearBufferfv && p_glBindFragDataLocation && p_glUniformMatrix3fv;
+
+    while (glGetError() != GL_NO_ERROR) {}
+    GLint max_tex = 0, max_db = 0, max_ca = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_tex);
+    glGetIntegerv(0x8824 /*GL_MAX_DRAW_BUFFERS*/, &max_db);
+    glGetIntegerv(0x8CDF /*GL_MAX_COLOR_ATTACHMENTS*/, &max_ca);
+    while (glGetError() != GL_NO_ERROR) {}
+    caps_in.max_texture_size = max_tex;
+    caps_in.max_draw_buffers = max_db;
+    caps_in.max_color_attachments = max_ca;
+
+    const gl_caps::Resolved caps = gl_caps::resolve(caps_in);
+    g_samplers_ok = caps.samplers_ok;
+    g_clip_ok = caps.clip_control_ok;
+    g_aniso_ok = caps.aniso_ok;
+    g_max_aniso = caps.max_aniso;
+    g_gbuf_ok = caps.gbuf_ok;
+    g_max_tex_size = max_tex;
+    g_shadow_size = caps.shadow_size;
+    g_tile_size = caps.tile_size;
+    g_bake_size = caps.bake_size;
+
     GLuint vs = compile(GL_VERTEX_SHADER, kVS), fs = compile(GL_FRAGMENT_SHADER, kFS);
     if (!vs || !fs) return false;
     g_prog = p_glCreateProgram();
@@ -3226,11 +3278,6 @@ bool init() {
     p_glBindAttribLocation(g_prog, AT_COLOR, "a_color");
     p_glBindAttribLocation(g_prog, AT_TEX0, "a_tex0");
     p_glBindAttribLocation(g_prog, AT_NRM, "a_nrm");
-    p_glDrawBuffers = reinterpret_cast<PFNGLDRAWBUFFERSPROC>(SDL_GL_GetProcAddress("glDrawBuffers"));
-    p_glClearBufferfv = reinterpret_cast<PFNGLCLEARBUFFERFVPROC>(SDL_GL_GetProcAddress("glClearBufferfv"));
-    p_glBindFragDataLocation = reinterpret_cast<PFNGLBINDFRAGDATALOCATIONPROC>(SDL_GL_GetProcAddress("glBindFragDataLocation"));
-    p_glUniformMatrix3fv = reinterpret_cast<PFNGLUNIFORMMATRIX3FVPROC>(SDL_GL_GetProcAddress("glUniformMatrix3fv"));
-    g_gbuf_ok = p_glDrawBuffers && p_glClearBufferfv && p_glBindFragDataLocation && p_glUniformMatrix3fv;
     if (g_gbuf_ok) {
         p_glBindFragDataLocation(g_prog, 0, "frag");
         p_glBindFragDataLocation(g_prog, 1, "o_nrm");
@@ -3265,8 +3312,10 @@ bool init() {
     p_glGenBuffers(1, &g_vbo);
     p_glGenBuffers(1, &g_ibo);
     g_available = true;
-    LOGI("native renderer: ready (shader path; anisotropic filtering up to %dx%s; reversed-Z %s)", g_max_aniso,
-         g_samplers_ok ? "" : " - no sampler objects", g_clip_ok ? "available" : "unavailable");
+    LOGI("native renderer: ready (GL %d.%d; max_tex=%d; shadow=%d tile=%d bake=%d; anisotropic filtering up to %dx%s; reversed-Z %s; gbuf=%s)",
+         caps_in.gl_major, caps_in.gl_minor, g_max_tex_size, g_shadow_size, g_tile_size, g_bake_size, g_max_aniso,
+         g_samplers_ok ? "" : " - no sampler objects", g_clip_ok ? "available" : "unavailable",
+         g_gbuf_ok ? "on" : "off");
     return true;
 }
 

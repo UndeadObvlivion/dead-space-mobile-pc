@@ -151,7 +151,7 @@ class StagingTests(unittest.TestCase):
         self.assertTrue((self.output / "deadspace").is_file())
         self.assertTrue((self.output / "licenses/oaknut.txt").is_file())
         self.assertFalse((self.output / "licenses/xbyak.txt").exists())
-        self.assertIn("4096-byte host page size", (self.output / "BUILD_INFO.txt").read_text(encoding="utf-8"))
+        self.assertIn("4096/16384/65536-byte host page sizes", (self.output / "BUILD_INFO.txt").read_text(encoding="utf-8"))
 
     def test_wrong_architecture_and_malformed_linux_elf_rejected(self):
         cases = [

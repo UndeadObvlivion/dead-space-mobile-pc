@@ -36,6 +36,7 @@
 #include "input.h"
 #include "lights.h"
 #include "menu_nav.h"
+#include "render/gl_caps.h"
 #include "render/native.h"
 #include "hle/gles.h"
 #include "hle/hle.h"
@@ -462,6 +463,19 @@ int main(int argc, char** argv) {
     SDL_GL_SetSwapInterval(settings::get_int("vsync", 1) ? 1 : 0);
     host_diagnostics::display(win);
     hle::gles_init_host();
+    {
+        while (glGetError() != GL_NO_ERROR) {}
+        GLint max_tex = 0, max_rb = 0;
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_tex);
+        glGetIntegerv(0x84E8 /*GL_MAX_RENDERBUFFER_SIZE*/, &max_rb);
+        while (glGetError() != GL_NO_ERROR) {}
+        int max_dim = (max_tex > 0 && max_rb > 0) ? std::min(max_tex, max_rb) : std::max(max_tex, max_rb);
+        int orig_w = g_config.screen_w, orig_h = g_config.screen_h;
+        render::gl_caps::clamp_render_target_dims(g_config.screen_w, g_config.screen_h, max_dim);
+        if (g_config.screen_w != orig_w || g_config.screen_h != orig_h)
+            LOGW("clamped game render target %dx%d -> %dx%d to fit host GL limit %d",
+                 orig_w, orig_h, g_config.screen_w, g_config.screen_h, max_dim);
+    }
     // the game always sees a fixed "device screen"; the frontend scales it to the window
     hle::present_init(g_config.screen_w, g_config.screen_h, settings::get_int("msaa", 4));
     if (settings::get_int("msaa", 4) != hle::msaa_samples())

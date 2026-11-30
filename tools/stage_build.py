@@ -135,7 +135,7 @@ def main():
         shutil.copy2(source, args.output / destination)
     build_kind = (f"Tag: {args.release_tag}\nRelease build" if args.release_tag else "Development build")
     runtime_note = (
-        "Linux ARM64 requires a 4096-byte host page size, SDL2, OpenGL, zlib and the host C/C++ runtimes.\n"
+        "Linux ARM64 supports 4096/16384/65536-byte host page sizes (detected at runtime) and requires SDL2, OpenGL, zlib and the host C/C++ runtimes.\n"
         if args.platform == "linux-aarch64"
         else "Linux requires SDL2, OpenGL, zlib and the host C/C++ runtimes.\n"
     )

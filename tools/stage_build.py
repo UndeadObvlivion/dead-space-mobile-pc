@@ -7,19 +7,31 @@ import shutil
 import subprocess
 
 from check_assets import check_package
-from release_package import release_commit
+from release_package import PLATFORMS, release_commit, verify_linux_elf
 
 
 ROOT = Path(__file__).resolve().parents[1]
-BUNDLED_NOTICES = {
+COMMON_BUNDLED_NOTICES = {
     "LICENSE.txt": "dynarmic.txt",
     "externals/fmt/LICENSE": "fmt.txt",
     "externals/mcl/LICENSE": "mcl.txt",
     "externals/robin-map/LICENSE": "robin-map.txt",
+}
+X86_64_BUNDLED_NOTICES = {
     "externals/xbyak/COPYRIGHT": "xbyak.txt",
     "externals/zycore/LICENSE": "zycore.txt",
     "externals/zydis/LICENSE": "zydis.txt",
 }
+AARCH64_BUNDLED_NOTICES = {
+    "externals/oaknut/LICENSE": "oaknut.txt",
+}
+BUNDLED_NOTICES = {**COMMON_BUNDLED_NOTICES, **X86_64_BUNDLED_NOTICES, **AARCH64_BUNDLED_NOTICES}
+
+
+def bundled_notices_for(platform):
+    if platform == "linux-aarch64":
+        return {**COMMON_BUNDLED_NOTICES, **AARCH64_BUNDLED_NOTICES}
+    return {**COMMON_BUNDLED_NOTICES, **X86_64_BUNDLED_NOTICES}
 MINGW_NOTICES = ("SDL2", "zlib", "libgcc", "libstdc++", "libwinpthread", "headers", "crt", "libiconv")
 
 
@@ -67,7 +79,7 @@ def collect_mingw_notices(mingw_prefix):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--platform", required=True, choices=("windows-x86_64", "linux-x86_64"))
+    parser.add_argument("--platform", required=True, choices=PLATFORMS)
     parser.add_argument("--build-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--mingw-prefix", type=Path, help="Windows toolchain prefix, e.g. /mingw64")
@@ -98,7 +110,7 @@ def main():
         guide = root / "docs" / name
         if guide.exists():
             files[guide] = "docs/" + name
-    for source, destination in BUNDLED_NOTICES.items():
+    for source, destination in bundled_notices_for(args.platform).items():
         files[root / "external" / "dynarmic" / source] = "licenses/" + destination
     if args.platform == "windows-x86_64":
         if not args.mingw_prefix:
@@ -113,15 +125,24 @@ def main():
     for source in files:
         if not source.is_file() or source.is_symlink():
             parser.error(f"missing or unsafe allowlisted input: {source}")
+    try:
+        verify_linux_elf(args.build_dir / executable, args.platform)
+    except ValueError as error:
+        parser.error(str(error))
     args.output.mkdir(parents=True)
     for source, destination in files.items():
         (args.output / destination).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, args.output / destination)
     build_kind = (f"Tag: {args.release_tag}\nRelease build" if args.release_tag else "Development build")
+    runtime_note = (
+        "Linux ARM64 requires a 4096-byte host page size, SDL2, OpenGL, zlib and the host C/C++ runtimes.\n"
+        if args.platform == "linux-aarch64"
+        else "Linux requires SDL2, OpenGL, zlib and the host C/C++ runtimes.\n"
+    )
     (args.output / "BUILD_INFO.txt").write_text(
         f"Platform: {args.platform}\nCommit: {revision}\n"
         f"{build_kind}: no game data included; supply your own APK.\n"
-        "Linux requires SDL2, OpenGL, zlib and the host C/C++ runtimes.\n",
+        f"{runtime_note}",
         encoding="utf-8",
     )
     checksums = []

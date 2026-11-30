@@ -13,6 +13,8 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <timeapi.h>
+#else
+#include <unistd.h>
 #endif
 
 #include "apk.h"
@@ -42,6 +44,7 @@
 #include "log_path.h"
 #include "host_diagnostics.h"
 #include "host_file.h"
+#include "host_page_policy.h"
 #include "memory.h"
 
 Config g_config;
@@ -320,6 +323,12 @@ int main(int argc, char** argv) {
         std::fputs("Invalid game-file options: --apk/--game-dir need values and cannot be mixed with --assets/--lib. Use --help.\n", stderr);
         return 2;
     }
+#ifndef _WIN32
+    if (auto page = host_page_policy::evaluate(::sysconf(_SC_PAGESIZE)); !page.supported) {
+        std::fprintf(stderr, "%s\n", page.message.c_str());
+        return 1;
+    }
+#endif
     char* base_c = SDL_GetBasePath();
     std::string base = base_c ? base_c : "./";
     SDL_free(base_c);

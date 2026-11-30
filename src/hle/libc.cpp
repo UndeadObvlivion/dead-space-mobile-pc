@@ -337,7 +337,10 @@ void register_libc() {
         if (c.arg(0)) mem::w32(c.arg(0), t);
         c.ret(t);
     });
-    reg("clock", [](Ctx& c) { c.ret(u32(std::clock() * (1000000.0 / CLOCKS_PER_SEC))); });
+    reg("clock", [](Ctx& c) {
+        double us = double(std::clock()) * (1000000.0 / CLOCKS_PER_SEC);
+        c.ret(us > 0.0 ? u32(u64(us)) : 0u);
+    });
     reg("gettimeofday", [](Ctx& c) {
         s64 us = timing::realtime_ns() / 1000;
         if (c.arg(0)) {

@@ -59,6 +59,27 @@ class StagingTests(unittest.TestCase):
         self.assertTrue((self.output / "licenses/SDL2/LICENSE").is_file())
         self.assertFalse((self.output / "deadspace").exists())
 
+    def test_windows_sdl2_compat_notices(self):
+        sdl2_dir = self.root / "mingw/share/licenses/SDL2"
+        (sdl2_dir / "LICENSE").unlink()
+        sdl2_dir.rmdir()
+        for rel in ("mingw/share/licenses/sdl2-compat/LICENSE.txt", "mingw/share/licenses/SDL3/LICENSE.txt"):
+            path = self.root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("synthetic sdl notice", encoding="utf-8")
+        self.stage("windows-x86_64")
+        self.assertTrue((self.output / "licenses/sdl2-compat/LICENSE.txt").is_file())
+        self.assertTrue((self.output / "licenses/SDL3/LICENSE.txt").is_file())
+        self.assertFalse((self.output / "licenses/SDL2").exists())
+
+    def test_windows_missing_both_sdl2_and_compat_notices_fails(self):
+        sdl2_dir = self.root / "mingw/share/licenses/SDL2"
+        (sdl2_dir / "LICENSE").unlink()
+        sdl2_dir.rmdir()
+        with self.assertRaises(SystemExit):
+            self.stage("windows-x86_64")
+        self.assertFalse(self.output.exists())
+
     def test_debug_guide_is_allowlisted_without_copying_other_docs(self):
         (self.root / "docs/debug_menu.md").write_text("synthetic guide", encoding="utf-8")
         (self.root / "docs/private.log").write_text("synthetic private log", encoding="utf-8")

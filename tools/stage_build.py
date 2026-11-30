@@ -23,6 +23,48 @@ BUNDLED_NOTICES = {
 MINGW_NOTICES = ("SDL2", "zlib", "libgcc", "libstdc++", "libwinpthread", "headers", "crt", "libiconv")
 
 
+def collect_mingw_notices(mingw_prefix):
+    """Collect (source_path, dest_relpath) pairs for Windows MinGW dependency notices.
+
+    MSYS2 dropped mingw-w64-SDL2 in favor of mingw-w64-sdl2-compat (which statically
+    bundles SDL3 on MinGW), so accept either classic SDL2 or sdl2-compat (+ SDL3).
+    """
+    licenses_root = mingw_prefix / "share" / "licenses"
+
+    def dir_files(directory):
+        return sorted(p for p in directory.rglob("*") if p.is_file()) if directory.is_dir() else []
+
+    collected = {}
+    for dependency in MINGW_NOTICES:
+        if dependency == "SDL2":
+            sdl2_dir = licenses_root / "SDL2"
+            sdl2_notices = dir_files(sdl2_dir)
+            if sdl2_notices:
+                for source in sdl2_notices:
+                    collected[source] = f"licenses/SDL2/{source.relative_to(sdl2_dir).as_posix()}"
+                continue
+            compat_dir = licenses_root / "sdl2-compat"
+            compat_notices = dir_files(compat_dir)
+            if not compat_notices:
+                raise ValueError(f"missing dependency notices: {sdl2_dir} (or {compat_dir})")
+            for source in compat_notices:
+                collected[source] = f"licenses/sdl2-compat/{source.relative_to(compat_dir).as_posix()}"
+            for sdl3_dir in (licenses_root / "SDL3", mingw_prefix / "licenses" / "SDL3"):
+                sdl3_notices = dir_files(sdl3_dir)
+                if sdl3_notices:
+                    for source in sdl3_notices:
+                        collected[source] = f"licenses/SDL3/{source.relative_to(sdl3_dir).as_posix()}"
+                    break
+            continue
+        directory = licenses_root / dependency
+        notices = dir_files(directory)
+        if not notices:
+            raise ValueError(f"missing dependency notices: {directory}")
+        for source in notices:
+            collected[source] = f"licenses/{dependency}/{source.relative_to(directory).as_posix()}"
+    return collected
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--platform", required=True, choices=("windows-x86_64", "linux-x86_64"))
@@ -61,13 +103,10 @@ def main():
     if args.platform == "windows-x86_64":
         if not args.mingw_prefix:
             parser.error("Windows staging requires --mingw-prefix for runtime/dependency notices")
-        for dependency in MINGW_NOTICES:
-            directory = args.mingw_prefix / "share" / "licenses" / dependency
-            notices = sorted(p for p in directory.rglob("*") if p.is_file())
-            if not notices:
-                parser.error(f"missing dependency notices: {directory}")
-            for source in notices:
-                files[source] = f"licenses/{dependency}/{source.relative_to(directory).as_posix()}"
+        try:
+            files.update(collect_mingw_notices(args.mingw_prefix))
+        except ValueError as error:
+            parser.error(str(error))
     # Refuse reuse rather than risking stale private data or deleting user files.
     if args.output.exists():
         parser.error("output must not already exist; choose a fresh staging directory")

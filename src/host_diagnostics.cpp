@@ -7,6 +7,7 @@
 #ifdef __linux__
 #include <cerrno>
 #include <sys/utsname.h>
+#include <unistd.h>
 #endif
 
 namespace host_diagnostics {
@@ -44,12 +45,13 @@ void startup() {
          platform.text(), unsigned(compiled.major), unsigned(compiled.minor), unsigned(compiled.patch),
          unsigned(runtime.major), unsigned(runtime.minor), unsigned(runtime.patch), driver.text(), request.text());
 #ifdef __linux__
+    const long page_size = ::sysconf(_SC_PAGESIZE);
     utsname system{};
     if (uname(&system) == 0) {
         const Label kernel(system.release), machine(system.machine);
-        LOGI("host_linux: kernel_valid=1 release=\"%s\" machine=\"%s\"", kernel.text(), machine.text());
+        LOGI("host_linux: kernel_valid=1 release=\"%s\" machine=\"%s\" page_size=%ld", kernel.text(), machine.text(), page_size);
     } else {
-        LOGI("host_linux: kernel_valid=0 errno=%d", errno);
+        LOGI("host_linux: kernel_valid=0 errno=%d page_size=%ld", errno, page_size);
     }
     const Label session(std::getenv("XDG_SESSION_TYPE")), desktop(std::getenv("XDG_CURRENT_DESKTOP"));
     LOGI("host_linux: xdg_session_type=\"%s\" xdg_current_desktop=\"%s\" wsl_env_hint=%d (environment hints only; x11 may be XWayland, wayland may be nested)",

@@ -5,6 +5,7 @@ import hashlib
 from pathlib import Path
 import re
 import stat
+import struct
 import subprocess
 import tempfile
 import zipfile
@@ -12,7 +13,30 @@ import zipfile
 from check_assets import check_package, path_problem
 
 
-PLATFORMS = ("windows-x86_64", "linux-x86_64")
+PLATFORMS = ("windows-x86_64", "linux-x86_64", "linux-aarch64")
+LINUX_ELF_MACHINE = {
+    "linux-x86_64": 62,   # EM_X86_64
+    "linux-aarch64": 183, # EM_AARCH64
+}
+
+
+def verify_linux_elf(path, platform):
+    """Verify a Linux host executable is a little-endian ELF64 binary for `platform`."""
+    expected_machine = LINUX_ELF_MACHINE.get(platform)
+    if expected_machine is None:
+        return
+    with Path(path).open("rb") as stream:
+        header = stream.read(64)
+    if len(header) < 64 or header[:4] != b"\x7fELF":
+        raise ValueError(f"expected ELF64 executable for {platform}: {path}")
+    elf_class, elf_data = header[4], header[5]
+    if elf_class != 2 or elf_data != 1:
+        raise ValueError(f"expected little-endian ELF64 executable for {platform} (class={elf_class}, data={elf_data}): {path}")
+    e_type, e_machine = struct.unpack("<HH", header[16:20])
+    if e_type not in (2, 3):
+        raise ValueError(f"expected executable or PIE ELF type for {platform} (e_type={e_type}): {path}")
+    if e_machine != expected_machine:
+        raise ValueError(f"ELF machine mismatch for {platform}: expected e_machine={expected_machine}, got {e_machine}: {path}")
 
 
 def validate_tag(tag):
@@ -48,6 +72,7 @@ def verify_stage(stage, platform, commit, tag):
     required = {binary, "README.md", "DEVELOPMENT.md", "BUILD_INFO.txt", "SHA256SUMS.txt"}
     if not required <= paths.keys() or not any(n.startswith("licenses/") for n in paths):
         raise ValueError("incomplete release staging")
+    verify_linux_elf(paths[binary], platform)
     # Older release tags do not contain these explicitly allowlisted guides.
     optional_docs = {"docs/debug_menu.md", "docs/APK_IMPORT.md", "docs/ANDROID_ASSET_SUPPORT.md",
                      "docs/RENDERING.md", "docs/NATIVE_PREPARATION.md"}

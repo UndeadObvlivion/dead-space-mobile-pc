@@ -30,11 +30,14 @@ class AssetPolicyTests(unittest.TestCase):
             self.assertIsNone(policy.path_problem(name))
 
     def test_renamed_guest_library(self):
-        elf = bytearray(20)
+        elf = bytearray(64)
         elf[:6] = b"\x7fELF\x01\x01"
-        elf[18] = 40
+        elf[18] = 40  # ARM32 ELF32 (guest library)
         self.assertIsNotNone(policy.content_problem(io.BytesIO(elf)))
-        elf[4] = 2  # A host ELF64 executable is not the guest library.
+        elf[4] = 2  # ELF64 host executable (x86-64 / AArch64) is not the guest library.
+        elf[18] = 62  # EM_X86_64
+        self.assertIsNone(policy.content_problem(io.BytesIO(elf)))
+        elf[18] = 183  # EM_AARCH64
         self.assertIsNone(policy.content_problem(io.BytesIO(elf)))
 
     def test_archive_contents(self):

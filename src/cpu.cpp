@@ -9,6 +9,7 @@
 
 #include <dynarmic/interface/A32/a32.h>
 #include <dynarmic/interface/A32/config.h>
+#include <dynarmic/interface/exclusive_monitor.h>
 
 #include "log.h"
 
@@ -18,6 +19,31 @@ namespace {
 
 constexpr u32 SVC_RETURN = 0xFFFFFF;
 constexpr u32 RETURN_STUB = mem::STUB_BASE;  // first stub: return to host
+constexpr size_t kMaxProcessors = 128;
+
+// Dynarmic's ARM64 backend unconditionally dereferences conf.global_monitor on
+// guest LDREX/STREX instructions; give every live Cpu instance a unique slot.
+Dynarmic::ExclusiveMonitor g_exclusive_monitor{kMaxProcessors};
+std::mutex g_proc_lock;
+std::array<bool, kMaxProcessors> g_proc_used{};
+
+size_t acquire_processor_id() {
+    std::lock_guard lk(g_proc_lock);
+    for (size_t i = 0; i < kMaxProcessors; i++) {
+        if (!g_proc_used[i]) {
+            g_proc_used[i] = true;
+            return i;
+        }
+    }
+    LOGE("too many simultaneous guest JIT instances (max %zu)", kMaxProcessors);
+    std::abort();
+}
+
+void release_processor_id(size_t id) {
+    g_exclusive_monitor.ClearProcessor(id);
+    std::lock_guard lk(g_proc_lock);
+    if (id < kMaxProcessors) g_proc_used[id] = false;
+}
 
 struct HleEntry {
     std::string name;
@@ -33,7 +59,7 @@ std::atomic<bool> g_gl_trace_on{false};  // debug GL call trace
 
 class Cpu final : public Dynarmic::A32::UserCallbacks {
 public:
-    explicit Cpu(size_t cache_size) {
+    explicit Cpu(size_t cache_size) : processor_id(acquire_processor_id()) {
         Dynarmic::A32::UserConfig cfg{};
         cfg.callbacks = this;
         cfg.arch_version = Dynarmic::A32::ArchVersion::v7;
@@ -42,9 +68,17 @@ public:
         cfg.enable_cycle_counting = false;
         cfg.code_cache_size = cache_size;
         cfg.define_unpredictable_behaviour = true;
+        cfg.global_monitor = &g_exclusive_monitor;
+        cfg.processor_id = processor_id;
         jit = std::make_unique<Dynarmic::A32::Jit>(cfg);
     }
 
+    ~Cpu() override {
+        jit.reset();
+        release_processor_id(processor_id);
+    }
+
+    size_t processor_id = 0;
     std::unique_ptr<Dynarmic::A32::Jit> jit;
     bool running = false;
 
@@ -369,7 +403,8 @@ bool init() {
     write_kuser(0xFFFF0FC0, register_hle("__kuser_cmpxchg", kuser_cmpxchg));
     write_kuser(0xFFFF0F60, register_hle("__kuser_cmpxchg64", kuser_cmpxchg64));
     write_kuser(0xFFFF0FE0, register_hle("__kuser_get_tls", kuser_get_tls));
-    mem::w32(0xFFFF0FA0, 0xE12FFF1E);  // __kuser_memory_barrier: BX LR
+    mem::w32(0xFFFF0FA0, 0xF57FF05F);  // __kuser_memory_barrier: DMB SY
+    mem::w32(0xFFFF0FA4, 0xE12FFF1E);  // BX LR
     mem::w32(0xFFFF0FFC, 3);           // __kuser_helper_version
     thread_attach();
     return true;

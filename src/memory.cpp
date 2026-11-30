@@ -1,4 +1,5 @@
 #include "memory.h"
+#include "host_page_policy.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +13,7 @@
 #include <windows.h>
 #else
 #include <sys/mman.h>
+#include <unistd.h>
 #endif
 
 namespace mem {
@@ -25,6 +27,11 @@ bool init() {
 #ifdef _WIN32
     g_base = static_cast<u8*>(VirtualAlloc(nullptr, 1ull << 32, MEM_RESERVE, PAGE_NOACCESS));
 #else
+    auto page = host_page_policy::evaluate(::sysconf(_SC_PAGESIZE));
+    if (!page.supported) {
+        std::fprintf(stderr, "%s\n", page.message.c_str());
+        return false;
+    }
     void* p = mmap(nullptr, 1ull << 32, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     g_base = p == MAP_FAILED ? nullptr : static_cast<u8*>(p);
 #endif

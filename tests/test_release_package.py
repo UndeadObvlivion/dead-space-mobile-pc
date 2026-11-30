@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -13,6 +14,17 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import release_package as release
+
+
+def synthetic_elf(machine, *, elf_class=2, elf_data=1, e_type=3):
+    buf = bytearray(64)
+    buf[:4] = b"\x7fELF"
+    buf[4] = elf_class
+    buf[5] = elf_data
+    buf[6] = 1
+    endian = "<" if elf_data == 1 else ">"
+    struct.pack_into(endian + "HH", buf, 16, e_type, machine)
+    return bytes(buf)
 
 
 class ReleaseTests(unittest.TestCase):
@@ -28,10 +40,16 @@ class ReleaseTests(unittest.TestCase):
 
     def populate(self, platform="windows-x86_64"):
         binary = "deadspace.exe" if platform == "windows-x86_64" else "deadspace"
-        for name in (binary, "README.md", "DEVELOPMENT.md", "licenses/synthetic.txt"):
+        for name in ("README.md", "DEVELOPMENT.md", "licenses/synthetic.txt"):
             path = self.stage / name
             path.parent.mkdir(exist_ok=True)
             path.write_text("synthetic port/notices", encoding="utf-8")
+        if platform == "linux-x86_64":
+            (self.stage / binary).write_bytes(synthetic_elf(62))
+        elif platform == "linux-aarch64":
+            (self.stage / binary).write_bytes(synthetic_elf(183))
+        else:
+            (self.stage / binary).write_text("synthetic port/notices", encoding="utf-8")
         (self.stage / binary).chmod(0o755)
         (self.stage / "BUILD_INFO.txt").write_text(
             f"Platform: {platform}\nCommit: {self.commit}\nTag: {self.tag}\n", encoding="utf-8")
@@ -77,6 +95,18 @@ class ReleaseTests(unittest.TestCase):
             self.assertTrue(stat.S_ISREG(mode))
             if sys.platform != "win32":
                 self.assertTrue(mode & stat.S_IXUSR)
+
+    def test_linux_aarch64_round_trip_and_wrong_elf_rejected(self):
+        self.populate("linux-aarch64")
+        archive = release.package(self.stage, self.root / "out", "linux-aarch64", self.commit, self.tag)
+        release.verify_archive(archive, "linux-aarch64", self.commit, self.tag)
+        with zipfile.ZipFile(archive) as z:
+            self.assertIn(archive.stem + "/deadspace", z.namelist())
+        # Mislabeled x86-64 ELF inside an arm64 stage must be rejected even with valid checksums.
+        (self.stage / "deadspace").write_bytes(synthetic_elf(62))
+        self.checksums()
+        with self.assertRaises(ValueError):
+            release.verify_stage(self.stage, "linux-aarch64", self.commit, self.tag)
 
     def test_rendering_guides_round_trip_without_allowing_other_docs(self):
         self.populate()

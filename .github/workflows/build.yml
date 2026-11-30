@@ -63,6 +63,8 @@ jobs:
             ca-certificates git build-essential cmake ninja-build \
             python3 libsdl2-dev libboost-dev zlib1g-dev libgl-dev \
             file binutils unzip
+          # Container runs as root over a host-owned bind-mounted workspace.
+          git config --system --add safe.directory '*'
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive

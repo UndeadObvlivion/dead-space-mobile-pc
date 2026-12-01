@@ -445,6 +445,7 @@ bool patch_layouts(sbin::Database& db) {
 }
 
 std::mutex g_pad_text_lock;
+bool g_pad_text_active = false;
 std::set<std::string> g_pad_text_ids;
 std::map<std::string, u32> g_pad_text_ws;
 // Adds the new text ids to a language's string table.
@@ -628,7 +629,7 @@ void on_get_string(cpu::Ctx& c) {
     u32 g = 0;
     {
         std::lock_guard lk(g_pad_text_lock);
-        if (!g_pad_text_ids.count(id)) return;
+        if (!g_pad_text_active || !g_pad_text_ids.count(id)) return;
         g = g_pad_text_ws[key];
     }
     if (!g) {
@@ -1404,9 +1405,18 @@ std::shared_ptr<const std::vector<u8>> asset(const std::string& path) {
         if (p == std::string("published/stringdata/") + l.dir + "/deadspace.bin") lang = &l;
     if (!layouts && !sound_base_file && !lang) return nullptr;
 
+    auto set_pad_text_state = [&](const std::shared_ptr<const std::vector<u8>>& res) {
+        if (!lang) return;
+        std::lock_guard lk(g_pad_text_lock);
+        g_pad_text_active = (std::string(lang->dir) == "en-us") && (res != nullptr);
+    };
+
     std::lock_guard lk(g_asset_lock);
     auto it = g_assets.find(p);
-    if (it != g_assets.end()) return it->second;
+    if (it != g_assets.end()) {
+        set_pad_text_state(it->second);
+        return it->second;
+    }
     std::shared_ptr<const std::vector<u8>> result;
     if (sound_base_file) {
         std::vector<sound_base::Record> records;
@@ -1432,6 +1442,7 @@ std::shared_ptr<const std::vector<u8>> asset(const std::string& path) {
         if (!result) LOGW("could not patch %s; serving the original", p.c_str());
     }
     g_assets[p] = result;
+    set_pad_text_state(result);
     return result;
 }
 

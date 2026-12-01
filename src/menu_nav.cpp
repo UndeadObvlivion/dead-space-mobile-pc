@@ -508,18 +508,17 @@ bool event(const SDL_Event& e, bool gameplay_active) {
     }
     if (page_dir != 0) {
         if (!patches::options_open()) return false;
-        if (g_repick > 0) return true;
         g_keyboard = true;
         if (patches::options_page(page_dir)) {
             g_focus = 0;
-            g_repick = 25;
+            g_repick = 1;
             g_repick_tries = 0;
         }
         return true;
     }
     auto v = usable();
     if (v.empty()) return false;
-    if (g_repick > 0) return true;  // page still turning
+    if (patches::options_turning() || g_repick > 0) return true;  // page still turning
     const Button* cur = g_keyboard ? find(v, g_focus) : nullptr;
     if (!cur) {
         // first key (or the highlighted button went away): highlight the top-left button
@@ -569,7 +568,7 @@ bool event(const SDL_Event& e, bool gameplay_active) {
     if (!n && dx && patches::options_open()) {
         if (patches::options_page(dx)) {
             g_focus = 0;
-            g_repick = 25;  // after the page has slid in: the first row of the new page
+            g_repick = 1;  // focus picks up immediately once options_turning() clears
             g_repick_tries = 0;
         }
         return true;
@@ -591,6 +590,7 @@ void frame(bool gameplay_active) {
     for (auto it = g_items.begin(); it != g_items.end();)
         it = it->second.frame + 2 < g_frame ? g_items.erase(it) : std::next(it);
     if (gameplay_active || !g_keyboard) return;
+    if (patches::options_turning()) return;
     if (g_repick > 0 && --g_repick > 0) return;
     auto v = usable();
     const Button* b = find(v, g_focus);

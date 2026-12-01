@@ -5,9 +5,31 @@
 
 #include <algorithm>
 #include <cctype>
+#include <climits>
 #include <cmath>
+#include <string_view>
 
 namespace render::gl_caps {
+
+constexpr int kMinRenderWidth = 320;
+constexpr int kMinRenderHeight = 240;
+
+inline bool parse_positive_int(std::string_view s, int& out) {
+    if (s.empty()) return false;
+    long long v = 0;
+    for (unsigned char ch : s) {
+        if (!std::isdigit(ch)) return false;
+        v = v * 10 + (ch - '0');
+        if (v > INT_MAX) return false;
+    }
+    if (v <= 0) return false;
+    out = int(v);
+    return true;
+}
+
+inline bool is_below_min_render_target(int w, int h, int min_w = kMinRenderWidth, int min_h = kMinRenderHeight) {
+    return w < min_w || h < min_h;
+}
 
 inline bool parse_gl_version(const char* version_str, int& major, int& minor) {
     major = 0;

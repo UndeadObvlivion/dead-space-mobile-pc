@@ -15,6 +15,7 @@ namespace {
 std::mutex g_lock;
 std::string g_path;
 bool g_loaded_from_file = false;
+bool g_saved_this_session = false;
 std::map<std::string, std::string> g_values;
 }  // namespace
 
@@ -22,6 +23,7 @@ void load(const std::string& path) {
     std::lock_guard lk(g_lock);
     g_path = path;
     g_loaded_from_file = false;
+    g_saved_this_session = false;
     g_values.clear();
     std::ifstream f(save_io::utf8_path(path));
     if (!f) {
@@ -53,7 +55,9 @@ bool save() {
     std::ostringstream f;
     f << "# Dead Space PC port settings\n";
     for (auto& [k, v] : g_values) f << k << " = " << v << "\n";
-    return save_io::atomic_text(save_io::utf8_path(g_path), f.str());
+    const bool ok = save_io::atomic_text(save_io::utf8_path(g_path), f.str());
+    if (ok) g_saved_this_session = true;
+    return ok;
 }
 
 int get_int(const std::string& key, int def) {
@@ -92,6 +96,16 @@ void set_string(const std::string& key, const std::string& value) {
         g_values[key] = value;
     }
     save();
+}
+
+void seed_string(const std::string& key, const std::string& value) {
+    bool should_save = false;
+    {
+        std::lock_guard lk(g_lock);
+        g_values[key] = value;
+        should_save = g_saved_this_session;
+    }
+    if (should_save) save();
 }
 
 void erase_prefix(const std::string& prefix) {

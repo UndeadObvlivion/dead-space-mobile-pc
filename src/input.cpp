@@ -323,8 +323,11 @@ void refresh_pad_capabilities() {
 }
 
 void load_bindings() {
-    const ControlPreset p = resolve_initial_preset(settings::loaded_from_file(), settings::get_string("control_preset", ""));
+    const std::string saved_preset = settings::get_string("control_preset", "");
+    const ControlPreset p = resolve_initial_preset(settings::loaded_from_file(), saved_preset);
     g_preset = p;
+    if (saved_preset != "modern" && saved_preset != "classic")
+        settings::seed_string("control_preset", preset_setting_name(p));
     LOGI("input: control preset=%s (settings_file=%d)", preset_setting_name(p), settings::loaded_from_file() ? 1 : 0);
     for (int i = 0; i < B_COUNT; i++) {
         const std::string saved = settings::get_string(std::string("bind_") + kBindings[i].key, "");

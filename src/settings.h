@@ -10,5 +10,8 @@ int get_int(const std::string& key, int def);
 void set_int(const std::string& key, int value);  // saves immediately
 std::string get_string(const std::string& key, const std::string& def);
 void set_string(const std::string& key, const std::string& value);  // saves immediately
+// Stores a resolved default in memory without eagerly creating the settings file;
+// if the file was already written during this session, flushes it immediately.
+void seed_string(const std::string& key, const std::string& value);
 void erase_prefix(const std::string& prefix);  // removes matching keys and saves immediately
 }  // namespace settings

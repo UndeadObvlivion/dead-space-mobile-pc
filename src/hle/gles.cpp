@@ -696,8 +696,10 @@ static void end_guest_read(GLint fb) {
 
 int max_msaa() {
     if (!p_glRenderbufferStorageMultisample) return 0;
+    while (glGetError() != GL_NO_ERROR) {}
     GLint m = 0;
     glGetIntegerv(GL_MAX_SAMPLES, &m);
+    if (glGetError() != GL_NO_ERROR || m < 0) return 0;
     return m;
 }
 

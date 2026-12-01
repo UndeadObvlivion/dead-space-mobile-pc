@@ -213,6 +213,86 @@ void test_exclusives_and_kuser() {
     require(mem::r32(kCounter) == u32(kThreads * kIters), "concurrent LDREX/STREX atomic count exact");
 }
 
+void test_hook_entry_pc_relative_ldr() {
+    // Case A: GCC destructor prologue pattern `push {r4, lr}; ldr r3, [pc, #imm]`
+    //   +0: push {r4, lr}       (0xE92D4010)
+    //   +4: ldr r3, [pc, #8]    (0xE59F3008) -> PC is +12, target is +20 (literal)
+    //   +8: add r0, r0, r3      (0xE0800003)
+    //  +12: pop {r4, pc}        (0xE8BD8010)
+    //  +16: nop                 (0xE1A00000)
+    //  +20: literal 0x12340000
+    u32 fn_a = emit_arm({
+        0xE92D4010u,
+        0xE59F3008u,
+        0xE0800003u,
+        0xE8BD8010u,
+        0xE1A00000u,
+        0x12340000u,
+    });
+    static u32 seen_a = 0;
+    seen_a = 0;
+    require(cpu::hook_entry(fn_a, "test_dtor_i1", [](cpu::Ctx& c) { seen_a = c.arg(0); }),
+            "hook_entry must accept PC-relative LDR in instruction 1");
+    require(cpu::call(fn_a, {0x5678u}) == 0x12345678u, "hooked fn_a preserves relocated literal in r3");
+    require(seen_a == 0x5678u, "fn_a hook callback ran with original arg0");
+
+    // Case B: Hud::~Hud pattern `ldr r3, [pc, #imm]; push {r4, lr}; add r3, pc, r3` (PIC offset)
+    //   +0: ldr r3, [pc, #12]   (0xE59F300C) -> PC is +8, target is +20 (literal 0x00000100)
+    //   +4: push {r4, lr}       (0xE92D4010)
+    //   +8: add r3, pc, r3      (0xE08F3003) -> PC is (fn_b + 8) + 8 = fn_b + 16
+    //  +12: mov r0, r3          (0xE1A00003)
+    //  +16: pop {r4, pc}        (0xE8BD8010)
+    //  +20: literal 0x00000100
+    u32 fn_b = emit_arm({
+        0xE59F300Cu,
+        0xE92D4010u,
+        0xE08F3003u,
+        0xE1A00003u,
+        0xE8BD8010u,
+        0x00000100u,
+    });
+    static bool ran_b = false;
+    ran_b = false;
+    require(cpu::hook_entry(fn_b, "test_dtor_i0_pic", [](cpu::Ctx&) { ran_b = true; }),
+            "hook_entry must accept PC-relative LDR in instruction 0");
+    require(cpu::call(fn_b, {}) == fn_b + 16u + 0x100u, "hooked fn_b preserves PIC add r3, pc, r3 semantics");
+    require(ran_b, "fn_b hook callback ran");
+
+    // Case C: Both i0 and i1 are PC-relative LDR (including negative offset U=0 on i0).
+    //   -4: literal 0x0000ABCD
+    //   +0: ldr r1, [pc, #-12]  (0xE51F100C) -> PC is +8, target is -4
+    //   +4: ldr r2, [pc, #4]    (0xE59F2004) -> PC is +12, target is +16
+    //   +8: add r0, r1, r2      (0xE0810002)
+    //  +12: bx lr               (0xE12FFF1E)
+    //  +16: literal 0x00100000
+    u32 pre_c = emit_arm({
+        0x0000ABCDu,
+        0xE51F100Cu,
+        0xE59F2004u,
+        0xE0810002u,
+        0xE12FFF1Eu,
+        0x00100000u,
+    });
+    u32 fn_c = pre_c + 4u;
+    static bool skip_c = false;
+    skip_c = false;
+    require(cpu::hook_entry(fn_c, "test_dual_ldr", [](cpu::Ctx& c) {
+                if (skip_c) cpu::skip_function(c, 0xCAFEu);
+            }),
+            "hook_entry must accept PC-relative LDR in both i0 (U=0) and i1 (U=1)");
+    require(cpu::call(fn_c, {}) == 0x0010ABCDu, "dual relocated literals do not collide");
+    skip_c = true;
+    require(cpu::call(fn_c, {}) == 0xCAFEu, "skip_function works on PC-relative hooked function");
+
+    // Case D: Non-LDR PC-relative prologues (branch, LDR PC, ADD PC) must still be rejected.
+    u32 bad_branch = emit_arm({0xEA000000u, 0xE12FFF1Eu});  // b +0; bx lr
+    require(!cpu::hook_entry(bad_branch, "bad_b", [](cpu::Ctx&) {}), "branch prologue must be rejected");
+    u32 bad_ldrpc = emit_arm({0xE59FF000u, 0xE12FFF1Eu});   // ldr pc, [pc, #0]
+    require(!cpu::hook_entry(bad_ldrpc, "bad_ldrpc", [](cpu::Ctx&) {}), "LDR PC prologue must be rejected");
+    u32 bad_addpc = emit_arm({0xE92D4010u, 0xE08F0000u});   // push {r4, lr}; add r0, pc, r0
+    require(!cpu::hook_entry(bad_addpc, "bad_addpc", [](cpu::Ctx&) {}), "ADD PC prologue must be rejected");
+}
+
 }  // namespace
 
 int main() {
@@ -228,6 +308,7 @@ int main() {
         test_vfp_and_fpscr();
         test_nested_calls();
         test_exclusives_and_kuser();
+        test_hook_entry_pc_relative_ldr();
         std::cout << "jit_execution_tests: ok\n";
         return 0;
     } catch (const std::exception& e) {

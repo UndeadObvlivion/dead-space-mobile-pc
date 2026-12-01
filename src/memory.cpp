@@ -22,13 +22,15 @@ u8* g_base = nullptr;
 std::array<u8*, (1u << 20)>* g_page_table = nullptr;
 
 static std::mutex g_commit_lock;
+static host_page_policy::SubpageTracker g_page_tracker;
 
 bool init() {
 #ifdef _WIN32
+    if (!g_page_tracker.init(PAGE_SIZE)) return false;
     g_base = static_cast<u8*>(VirtualAlloc(nullptr, 1ull << 32, MEM_RESERVE, PAGE_NOACCESS));
 #else
     auto page = host_page_policy::evaluate(::sysconf(_SC_PAGESIZE));
-    if (!page.supported) {
+    if (!page.supported || !g_page_tracker.init(static_cast<std::size_t>(page.detected))) {
         std::fprintf(stderr, "%s\n", page.message.c_str());
         return false;
     }
@@ -47,6 +49,7 @@ bool init() {
 }
 
 void commit(u32 addr, u32 size) {
+    if (!size) return;
     u32 start = addr & ~(PAGE_SIZE - 1);
     u64 end = (u64(addr) + size + PAGE_SIZE - 1) & ~u64(PAGE_SIZE - 1);
     if (end > (1ull << 32)) {
@@ -60,8 +63,12 @@ void commit(u32 addr, u32 size) {
         std::abort();
     }
 #else
-    if (mprotect(g_base + start, size_t(end - start), PROT_READ | PROT_WRITE) != 0) {
-        std::fprintf(stderr, "commit failed %08x+%x\n", start, unsigned(end - start));
+    const bool ok = g_page_tracker.commit_range(start, end, [](std::uint64_t base, std::uint64_t len) {
+        return mprotect(g_base + base, size_t(len), PROT_READ | PROT_WRITE) == 0;
+    });
+    if (!ok) {
+        std::fprintf(stderr, "commit failed %08x+%x (host page %zu)\n", start, unsigned(end - start),
+                     g_page_tracker.host_page_size());
         std::abort();
     }
 #endif
@@ -69,13 +76,25 @@ void commit(u32 addr, u32 size) {
 }
 
 static void decommit(u32 addr, u32 size) {
+    if (!size) return;
+    u32 start = addr & ~(PAGE_SIZE - 1);
+    u64 end = (u64(addr) + size + PAGE_SIZE - 1) & ~u64(PAGE_SIZE - 1);
+    if (end > (1ull << 32)) {
+        std::fprintf(stderr, "guest decommit range overflow %08x+%x\n", addr, size);
+        std::abort();
+    }
     std::lock_guard lk(g_commit_lock);
-    for (u64 a = addr; a < u64(addr) + size; a += PAGE_SIZE) (*g_page_table)[a >> PAGE_BITS] = nullptr;
+    for (u64 a = start; a < end; a += PAGE_SIZE) (*g_page_table)[a >> PAGE_BITS] = nullptr;
 #ifdef _WIN32
-    VirtualFree(g_base + addr, size, MEM_DECOMMIT);
+    VirtualFree(g_base + start, size_t(end - start), MEM_DECOMMIT);
 #else
-    madvise(g_base + addr, size, MADV_DONTNEED);
-    mprotect(g_base + addr, size, PROT_NONE);
+    g_page_tracker.decommit_range(
+        start, end,
+        [](std::uint64_t sub_addr, std::uint64_t len) { std::memset(g_base + sub_addr, 0, size_t(len)); },
+        [](std::uint64_t base, std::uint64_t len) {
+            madvise(g_base + base, size_t(len), MADV_DONTNEED);
+            mprotect(g_base + base, size_t(len), PROT_NONE);
+        });
 #endif
 }
 

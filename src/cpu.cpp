@@ -330,6 +330,32 @@ static bool pc_relative(u32 insn) {
     return false;
 }
 
+// Relocate an ARM A32 instruction from orig_pc into a hook trampoline slot whose
+// matching 32-bit literal pool word sits at (slot_pc + 16), i.e., [PC, #8].
+// Only constant-pool word loads LDR<c> Rd, [PC, #+-imm12] (Rd != PC) are
+// relocated; all other PC-relative instructions are rejected.
+static bool relocate_hook_insn(u32 insn, u32 orig_pc, u32 hook_base, u32& relocated, u32& literal_out) {
+    literal_out = 0;
+    if (!pc_relative(insn)) {
+        relocated = insn;
+        return true;
+    }
+    if ((insn >> 28) == 0xF) return false;
+    if ((insn & 0x0F7F0000u) != 0x051F0000u) return false;  // LDR<c> Rd, [PC, #+-imm12]
+    if (((insn >> 12) & 0xFu) == 15u) return false;         // Rd == PC (branch)
+    const bool add = ((insn >> 23) & 1u) != 0;
+    const u32 imm12 = insn & 0xFFFu;
+    if (!add && u64(orig_pc) + 8u < imm12) return false;
+    const u64 target = add ? (u64(orig_pc) + 8u + imm12) : (u64(orig_pc) + 8u - imm12);
+    if (target + 4u > (1ull << 32)) return false;
+    const u32 lit_addr = u32(target);
+    if (lit_addr + 4u > hook_base && lit_addr < hook_base + 8u) return false;
+    if (!mem::range_mapped(lit_addr, 4)) return false;
+    literal_out = mem::r32(lit_addr);
+    relocated = (insn & 0xFF7FF000u) | (1u << 23) | 8u;  // LDR<c> Rd, [PC, #8]
+    return true;
+}
+
 std::string current_hle_name(Ctx& c) {
     u32 svc = mem::r32(c.reg(15) - 4) & 0xFFFFFF;
     std::lock_guard lk(g_hle_lock);
@@ -347,21 +373,25 @@ bool hook_entry(u32 addr, const std::string& name, HleFn fn) {
         return false;
     }
     u32 i0 = mem::r32(addr), i1 = mem::r32(addr + 4);
-    if (pc_relative(i0) || pc_relative(i1)) {
+    u32 rel0 = 0, rel1 = 0, lit0 = 0, lit1 = 0;
+    if (!relocate_hook_insn(i0, addr, addr, rel0, lit0) ||
+        !relocate_hook_insn(i1, addr + 4, addr, rel1, lit1)) {
         LOGE("hook %s: entry instructions are PC-relative (%08x %08x)", name.c_str(), i0, i1);
         return false;
     }
     u32 svc_stub = register_hle("hook:" + name, fn);
-    u32 tramp = mem::data_alloc(32, 4);
+    u32 tramp = mem::data_alloc(40, 4);
     // IP (r12) is a scratch register at function entry; the handler sets it to return early
     mem::w32(tramp, 0xE3A0C000);          // MOV IP, #0
     mem::w32(tramp + 4, mem::r32(svc_stub));  // SVC #n (runs the host handler)
     mem::w32(tramp + 8, 0xE35C0000);      // CMP IP, #0
     mem::w32(tramp + 12, 0x112FFF1E);     // BXNE LR (skip_function)
-    mem::w32(tramp + 16, i0);             // displaced instructions
-    mem::w32(tramp + 20, i1);
+    mem::w32(tramp + 16, rel0);           // displaced instruction 0 (literal at +32)
+    mem::w32(tramp + 20, rel1);           // displaced instruction 1 (literal at +36)
     mem::w32(tramp + 24, 0xE51FF004);     // LDR PC, [PC, #-4]
     mem::w32(tramp + 28, addr + 8);
+    mem::w32(tramp + 32, lit0);
+    mem::w32(tramp + 36, lit1);
     mem::w32(addr, 0xE51FF004);           // LDR PC, [PC, #-4]
     mem::w32(addr + 4, tramp);
     return true;

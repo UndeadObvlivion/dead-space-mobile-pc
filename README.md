@@ -1,9 +1,9 @@
 # Dead Space (2011 mobile) — native PC port
 
-An unofficial, fan-made port of EA / IronMonkey's 2011 Android game *Dead Space* for Windows and Linux
-(x86-64). It runs the game's own 32-bit ARM code on the dynarmic JIT, with everything Android provides
-reimplemented on the host using SDL2 and desktop OpenGL. No emulator needed. The game is set between
-Dead Space 1 and 2.
+An unofficial, fan-made port of EA / IronMonkey's 2011 Android game *Dead Space* for Windows (x86-64)
+and Linux (x86-64 and ARM64). It runs the game's own 32-bit ARM code on the dynarmic JIT, with everything
+Android provides reimplemented on the host using SDL2 and desktop OpenGL. No emulator needed. The game is
+set between Dead Space 1 and 2.
 
 **No game data is included.** You need your own copy of the Android game as an APK file, and no link to
 one is provided. This project is not affiliated with or endorsed by Electronic Arts; Dead Space is a
@@ -21,36 +21,42 @@ which may be older; check the release notes and the included `BUILD_INFO.txt`.
 - New Game+
 - Checkpoint save system, and works with original saved games
 - Runs smoothly on low-end desktops
-- Windows and Linux (x86-64) Support
-- Optional Native renderer: dynamic lights, shadows, ambient occlusion, bloom, anti-aliasing, texture packs
+- Windows (x86-64) and Linux (x86-64 / ARM64) support
+- Optional Native renderer: dynamic lights, shadows, ambient occlusion, bloom, anti-aliasing, texture packs (PNG and Reanimated HD KTX1)
 - Higher frame rates, skippable cutscenes, Quit button, extended Options menu
 - In-game dev options (god mode, spawn enemies, level select, ...)
 - Many bug fixes and enhancements over the original
 
 ## Install
 
-**Windows:** download `DeadSpaceMobilePCPort-TAG-Setup.exe` from [Releases](../../releases), run it and
-pick your APK when asked (about 400 MB installed). Start the game from the Start menu.
-A portable ZIP is also available.
+**Windows:** download `deadspace-TAG-windows-x86_64-portable.zip` from [Releases](../../releases), extract
+it into a writable folder, and either put your APK next to `deadspace.exe` or run:
 
-**Linux:** download `deadspace-TAG-linux-x86_64-portable.zip`, extract it, install the host libraries
-(`sudo apt install libsdl2-2.0-0 libgl1 zlib1g libstdc++6` on Ubuntu/Debian) and run:
+```powershell
+.\deadspace.exe --apk "D:\Games\game.apk"   # first run only
+.\deadspace.exe
+```
+
+**Linux (x86-64 / ARM64):** download `deadspace-TAG-linux-x86_64-portable.zip` or
+`deadspace-TAG-linux-aarch64-portable.zip` from [Releases](../../releases), extract it, install the host
+libraries (`sudo apt install libsdl2-2.0-0 libgl1 zlib1g libstdc++6` on Debian/Ubuntu) and run:
 
 ```sh
 chmod +x deadspace
-./deadspace --apk "$HOME/Games/A.apk"   # first run only
+./deadspace --apk "$HOME/Games/game.apk"   # first run only
 ./deadspace
 ```
 
 The Windows binaries are not code-signed, so Windows or your antivirus may warn about an unknown
 publisher or report a false positive.
 
-Requirements: Windows 10/11 64-bit, or Linux x86-64, with a GPU and driver supporting OpenGL 3.0+ for the
+Requirements: Windows 10/11 64-bit, or Linux x86-64 / ARM64 (`aarch64`, Debian 12 / glibc 2.36+
+compatible; supports 4/16/64 KiB host page sizes), with a GPU and driver supporting OpenGL 3.0+ for the
 Native renderer (Legacy is available in Options > Graphics). A controller is optional.
 
-**APK support:** several original-layout ARM32 APKs have passed gameplay checks, but that does not
-guarantee every APK works. **Reanimated/HD is detected but not supported yet.**
-See [APK support](docs/APK_IMPORT.md).
+**APK support:** original-layout ARM32 APKs (A–D) and Reanimated nested ARM32 APKs (including optional
+HD KTX1 texture packs, controlled by Options > Graphics > Texture Packs) are supported; ARM64-only APKs
+without an ARM32 game core are refused. See [APK support](docs/APK_IMPORT.md).
 
 More detail (updating, uninstalling, portable mode, isolated APK testing, Linux notes):
 [docs/INSTALL.md](docs/INSTALL.md).
@@ -75,8 +81,9 @@ See the full reference in [docs/CONTROLS.md](docs/CONTROLS.md).
 
 ## Common options
 
-`--apk FILE`, `--fullscreen`, `--width W --height H`, `--fps N`, `--msaa N`, `--data DIR`, `--no-save`,
-`--log FILE`, `--verbose`. Run `deadspace --help` for the full list.
+`--apk FILE`, `--game-dir DIR`, `--fullscreen`, `--width W --height H`, `--fps N`, `--msaa N`,
+`--data DIR`, `--no-save`, `--unlock-hard`, `--log FILE`, `--verbose`. Run `deadspace --help` for the
+full list.
 
 ## Troubleshooting
 
@@ -95,14 +102,13 @@ Linux tested with X11 on Linux Mint 22.3 and Wayland tested on Ubuntu 26.04.
 Rough order, not firm:
 
 1. Address graphical and audio glitches
-2. Polish the Linux version
-3. Support the Android Reanimated/HD version
-4. Mac ARM and Linux ARM builds
-5. More New Game+ testing
-6. Fully understand the save game structure
-7. More save content
-8. iOS version
-9. Mods and enhancements
+2. Polish the Linux (x86-64 and ARM64) versions
+3. Mac ARM builds
+4. More New Game+ testing
+5. Fully understand the save game structure
+6. More save content
+7. iOS version
+8. Mods and enhancements
 
 ## More documentation
 

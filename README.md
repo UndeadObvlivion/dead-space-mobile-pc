@@ -1,9 +1,11 @@
 # Dead Space (2011 mobile) — native PC port
 
-An unofficial, fan-made port of EA / IronMonkey's 2011 Android game *Dead Space* for Windows (x86-64)
-and Linux (x86-64 and ARM64). It runs the game's own 32-bit ARM code on the dynarmic JIT, with everything
-Android provides reimplemented on the host using SDL2 and desktop OpenGL. No emulator needed. The game is
-set between Dead Space 1 and 2.
+An unofficial, fan-made port of EA / IronMonkey's 2011 Android game *Dead Space* (set between *Dead Space*
+and *Dead Space 2*) for Windows (x86-64) and Linux (x86-64 and ARM64). This project is a high-level
+emulation (HLE) binary loader (often called an Android `.so` loader or compatibility wrapper), paired with
+the **dynarmic** CPU JIT and a custom PC enhancement layer built on SDL2 and desktop OpenGL — no full
+Android emulator needed. It runs the game's original 32-bit ARM code directly and includes patches to fix
+problems in the original engine.
 
 **No game data is included.** You need your own copy of the Android game as an APK file, and no link to
 one is provided. This project is not affiliated with or endorsed by Electronic Arts; Dead Space is a
@@ -50,16 +52,23 @@ chmod +x deadspace
 The Windows binaries are not code-signed, so Windows or your antivirus may warn about an unknown
 publisher or report a false positive.
 
-Requirements: Windows 10/11 64-bit, or Linux x86-64 / ARM64 (`aarch64`, Debian 12 / glibc 2.36+
-compatible; supports 4/16/64 KiB host page sizes), with a GPU and driver supporting OpenGL 3.0+ for the
-Native renderer (Legacy is available in Options > Graphics). A controller is optional.
-
 **APK support:** original-layout ARM32 APKs (A–D) and Reanimated nested ARM32 APKs (including optional
 HD KTX1 texture packs, controlled by Options > Graphics > Texture Packs) are supported; ARM64-only APKs
 without an ARM32 game core are refused. See [APK support](docs/APK_IMPORT.md).
 
 More detail (updating, uninstalling, portable mode, isolated APK testing, Linux notes):
 [docs/INSTALL.md](docs/INSTALL.md).
+
+## System requirements (theoretical minimum)
+
+| Component | Legacy mode (minimum) | Native renderer (optional) |
+| --- | --- | --- |
+| **OS** | Windows 10/11 (64-bit) or Linux x86-64 / ARM64 (Debian 12 / `glibc 2.36+`; 4/16/64 KiB ARM64 pages) | Same |
+| **CPU** | Dual-core 64-bit x86-64 (~2.0 GHz+; SSE4.1/4.2 helpful for JIT) or ARM64 (ARMv8-A) | Same (quad-core recommended for high frame rates / HD texture decoding) |
+| **RAM** | 2 GB minimum (4 GB recommended; ~300–500 MB committed in practice, 4 GiB virtual address space reserved) | 4 GB recommended (more with HD texture packs) |
+| **GPU** | OpenGL 2.1 Compatibility Profile with FBO support (e.g. Intel HD 2000/3000, GeForce 8-series, Radeon HD 2000+, or software Mesa `llvmpipe` at lower resolution) | OpenGL 3.0+ Compatibility Profile (OpenGL 3.3–4.6 unlocks all Native effects) |
+| **Storage** | ~400 MB for imported stock assets (~750 MB with Reanimated HD pack), plus temporary space during APK import | Same |
+| **Controller** | Optional (any SDL-supported gamepad) | Optional |
 
 ## Player guide
 
@@ -75,9 +84,13 @@ progress on exit. Details: [save/load reliability](docs/SAVE_LOAD_RELIABILITY.md
 
 ## Controls
 
-Mouse and keyboard, or any controller SDL recognises (Dead Space remake layout by default).
-Main controls are rebindable in Options > Controls / Controller.
-See the full reference in [docs/CONTROLS.md](docs/CONTROLS.md).
+Mouse and keyboard, or any controller SDL recognises (Xbox, PlayStation with PS4/PS5 health-reactive light
+bar, and PS3 prompts). Includes **Modern** (default on fresh installs) and **Classic Port** control
+presets, with main bindings configurable in Options > Controls / Controller.
+
+See the [online player guide](https://dafioram.github.io/dead-space-mobile-pc/#controls) for full
+keyboard, mouse and controller bindings, or [docs/CONTROLS.md](docs/CONTROLS.md) for
+`port_settings.ini` options, Classic Port differences and input internals.
 
 ## Common options
 
@@ -87,7 +100,8 @@ full list.
 
 ## Troubleshooting
 
-- **Slow frame rate:** try Legacy in Options > Graphics (or press F8) and update your GPU driver.
+- **Slow frame rate:** try Legacy in Options > Graphics (or press F8), turn anti-aliasing off (`--msaa 0`),
+  lower render resolution (e.g. `--width 960 --height 540`), and update your GPU driver.
 - **Import refused:** read the log and confirm the APK layout is supported.
 - **Crash or bug:** open an [issue](../../issues) and include your `deadspace.log` (and `crash.dmp` on
   Windows). Logs can contain personal paths; never attach APKs, game assets, saves or dumps to a public issue.
@@ -96,8 +110,9 @@ full list.
 
 Play-tested start to finish on a low-end Windows PC with no major issues, and no known way to crash it
 through normal play. Linux has had much less testing. There are a few minor graphical and audio glitches
-that are infrequent and don't affect gameplay. New Game+ works but is not extensively tested. 
-Linux tested with X11 on Linux Mint 22.3 and Wayland tested on Ubuntu 26.04.
+that are infrequent and don't affect gameplay. New Game+ works but is not extensively tested.
+Linux tested with X11 on Linux Mint 22.3, Wayland on Ubuntu 26.04, and ARM64 Debian (including software
+Mesa `llvmpipe` on Android).
 
 Rough order, not firm:
 
@@ -113,11 +128,12 @@ Rough order, not firm:
 ## More documentation
 
 - [Installation, saves and uninstalling](docs/INSTALL.md)
-- [Controls, options and how E picks](docs/CONTROLS.md)
+- [Controls configuration, Classic Port preset and input internals](docs/CONTROLS.md)
 - [Rendering: renderers, performance and Native effects](docs/RENDERING.md), [Native preparation](docs/NATIVE_PREPARATION.md)
 - [Debug views, console, command line and developer interface](docs/debug_menu.md)
 - [APK import and isolated tests](docs/APK_IMPORT.md), [APK inventory](docs/ANDROID_ASSET_SUPPORT.md)
-- [Save/load reliability](docs/SAVE_LOAD_RELIABILITY.md)
+- [Save/load reliability](docs/SAVE_LOAD_RELIABILITY.md), [save file format](docs/SAVE_FORMAT.md)
+- [Audio and subtitles](docs/AUDIO_SUBTITLES.md)
 - [Building from source, tests, CI and source layout](docs/DEVELOPMENT.md), [Releasing](docs/RELEASING.md)
 - Design notes for individual fixes: [Quit button](docs/MAIN_MENU_QUIT.md),
   [navigation line](docs/DIRECT_LOCATOR.md), [menu movement handoff](docs/MENU_MOVEMENT_HANDOFF.md),
@@ -136,7 +152,7 @@ See [CREDITS.md](CREDITS.md) for contributors and acknowledgments.
 
 ## Legal
 
-This is a fan project for people who own the game. The repository and the installer contain none of the
+This is a fan project for people who own the game. The repository and release packages contain none of the
 game's code, data or assets; they are read from the user's own APK on the user's machine. Dead Space is a
 trademark of Electronic Arts Inc. The port's own source is in this repository; `external/dynarmic` is
 under its own licence.

@@ -3,16 +3,20 @@
 ## Automatic portable assets
 
 After `.github/workflows/release.yml` is merged into `main`, publishing a release
-runs Windows/Linux builds, tests and allowlisted staging, then attaches:
+runs Windows and Linux (x86-64 and ARM64) builds, tests and allowlisted staging,
+then attaches:
 
 - `deadspace-TAG-windows-x86_64-portable.zip` and `.zip.sha256`
 - `deadspace-TAG-linux-x86_64-portable.zip` and `.zip.sha256`
+- `deadspace-TAG-linux-aarch64-portable.zip` and `.zip.sha256`
 
-Both archives contain the program, documentation, dependency notices, exact tag/
-commit information and per-file checksums. They contain no APKs, game libraries,
-assets, saves, recordings or private fixtures. Windows is a standalone executable;
-Linux still requires the host SDL2/OpenGL/zlib/runtime libraries documented in the
-build instructions. Its ZIP preserves the executable file mode; it is not an AppImage.
+All archives contain the program, documentation (including `CREDITS.md`),
+dependency notices, exact tag/commit information and per-file checksums. They
+contain no APKs, game libraries, assets, saves, recordings or private fixtures.
+Windows is a standalone executable; Linux builds run in Debian 12 containers
+(`glibc 2.36+`) and require the host SDL2/OpenGL/zlib/runtime libraries
+documented in the build instructions. The Linux ZIPs preserve the executable
+file mode and are not AppImages.
 
 Create the tag from the intended merged `main` commit. Never release a playtest-only
 integration commit or move an existing release tag to pick up later fixes. The

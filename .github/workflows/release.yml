@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing published release tag to backfill (for example v1.1-rc1)
+        description: Existing published release tag to backfill (for example v1.3)
         required: true
         type: string
 
@@ -45,9 +45,12 @@ jobs:
           printf 'tag=%s\ncommit=%s\n' "$TAG" "$commit" >> "$GITHUB_OUTPUT"
           printf 'tools_commit=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-  build:
+  build-linux:
+    name: Build portable (${{ matrix.platform }} / Debian 12)
     needs: resolve
     runs-on: ${{ matrix.os }}
+    container:
+      image: debian:12
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -55,8 +58,94 @@ jobs:
         include:
           - os: ubuntu-24.04
             platform: linux-x86_64
-          - os: windows-2022
-            platform: windows-x86_64
+            expected_uname: x86_64
+            expected_dpkg: amd64
+            arch_flags: ''
+          - os: ubuntu-24.04-arm
+            platform: linux-aarch64
+            expected_uname: aarch64
+            expected_dpkg: arm64
+            arch_flags: '-march=armv8-a -mtune=generic'
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - name: Install Debian 12 build dependencies
+        run: |
+          apt-get update
+          apt-get install --no-install-recommends -y \
+            ca-certificates git build-essential cmake ninja-build \
+            python3 libsdl2-dev libboost-dev zlib1g-dev libgl-dev \
+            file binutils
+          # Container runs as root over a host-owned bind-mounted workspace.
+          git config --system --add safe.directory '*'
+      # Keep packaging tools separate so manual backfills also work for older
+      # tags which predate this workflow. The application source is always pinned.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.resolve.outputs.tools_commit }}
+          path: automation
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          path: source
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - name: Private-data policy before building
+        working-directory: source
+        run: python3 ../automation/tools/check_assets.py --tracked
+      - name: Validate Debian 12 environment and checked-out release
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.expected_uname }}"
+          test "$(dpkg --print-architecture)" = "${{ matrix.expected_dpkg }}"
+          test "$(getconf PAGESIZE)" = "4096"
+          getconf GNU_LIBC_VERSION
+          test "$(python3 ../automation/tools/release_package.py resolve --source-root . --tag "$RELEASE_TAG")" = "$RELEASE_COMMIT"
+          test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
+      - name: Linux build, tests and allowlisted staging
+        working-directory: source
+        run: |
+          set -euo pipefail
+          extra_flags=()
+          if [ -n "${{ matrix.arch_flags }}" ]; then
+            extra_flags+=(
+              "-DCMAKE_C_FLAGS=${{ matrix.arch_flags }}"
+              "-DCMAKE_CXX_FLAGS=${{ matrix.arch_flags }}"
+            )
+          fi
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DDEADSPACE_BUILD_APP=ON \
+            -DBUILD_TESTING=ON \
+            "${extra_flags[@]}"
+          cmake --build build --parallel 2
+          ctest --test-dir build --output-on-failure
+          strip --strip-debug build/deadspace
+          python3 ../automation/tools/stage_build.py --platform "$PLATFORM" --build-dir build --output staging --source-root . --release-tag "$RELEASE_TAG"
+      - name: Package portable archive and checksum
+        working-directory: source
+        run: python3 ../automation/tools/release_package.py pack --tag "$RELEASE_TAG" --commit "$RELEASE_COMMIT" --platform "$PLATFORM" --staging staging --output release-assets
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: portable-${{ matrix.platform }}
+          path: source/release-assets/
+          if-no-files-found: error
+          retention-days: 14
+
+  build-windows:
+    name: Build portable (windows-x86_64)
+    needs: resolve
+    runs-on: windows-2022
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -64,9 +153,8 @@ jobs:
     env:
       RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
       RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
+      PLATFORM: windows-x86_64
     steps:
-      # Keep packaging tools separate so manual backfills also work for older
-      # tags which predate this workflow. The application source is always pinned.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.resolve.outputs.tools_commit }}
@@ -92,13 +180,7 @@ jobs:
           set -euo pipefail
           test "$("$HOST_PYTHON" ../automation/tools/release_package.py resolve --source-root . --tag "$RELEASE_TAG")" = "$RELEASE_COMMIT"
           test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
-      - name: Linux dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y build-essential cmake ninja-build libsdl2-dev libboost-dev zlib1g-dev libgl-dev
       - name: Windows dependencies
-        if: runner.os == 'Windows'
         uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
         with:
           msystem: MINGW64
@@ -107,17 +189,7 @@ jobs:
             git mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake
             mingw-w64-x86_64-ninja mingw-w64-x86_64-python
             mingw-w64-x86_64-SDL2 mingw-w64-x86_64-boost mingw-w64-x86_64-zlib
-      - name: Linux build, tests and allowlisted staging
-        if: runner.os == 'Linux'
-        run: |
-          set -euo pipefail
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=ON
-          cmake --build build --parallel 2
-          ctest --test-dir build --output-on-failure
-          strip --strip-debug build/deadspace
-          python ../automation/tools/stage_build.py --platform linux-x86_64 --build-dir build --output staging --source-root . --release-tag "$RELEASE_TAG"
       - name: Windows build and tests
-        if: runner.os == 'Windows'
         shell: msys2 {0}
         run: |
           set -euo pipefail
@@ -129,26 +201,24 @@ jobs:
       # Keep provenance/staging on the setup-python host interpreter, not the
       # MSYS native-Python -> Git command-wrapper boundary used for compilation.
       - name: Windows allowlisted staging with host Python
-        if: runner.os == 'Windows'
         env:
           HOST_PYTHON: ${{ steps.python.outputs.python-path }}
         run: |
           set -euo pipefail
-          "$HOST_PYTHON" ../automation/tools/stage_build.py --platform windows-x86_64 --build-dir build --output staging --mingw-prefix "$RELEASE_MINGW_PREFIX" --source-root . --release-tag "$RELEASE_TAG"
+          "$HOST_PYTHON" ../automation/tools/stage_build.py --platform "$PLATFORM" --build-dir build --output staging --mingw-prefix "$RELEASE_MINGW_PREFIX" --source-root . --release-tag "$RELEASE_TAG"
       - name: Package portable archive and checksum
         env:
-          PLATFORM: ${{ matrix.platform }}
           HOST_PYTHON: ${{ steps.python.outputs.python-path }}
         run: '"$HOST_PYTHON" ../automation/tools/release_package.py pack --tag "$RELEASE_TAG" --commit "$RELEASE_COMMIT" --platform "$PLATFORM" --staging staging --output release-assets'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: portable-${{ matrix.platform }}
+          name: portable-windows-x86_64
           path: source/release-assets/
           if-no-files-found: error
           retention-days: 14
 
   publish:
-    needs: [resolve, build]
+    needs: [resolve, build-linux, build-windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -167,12 +237,12 @@ jobs:
         with:
           pattern: portable-*
           path: incoming
-      - name: Verify both archives and unchanged tag, then attach without overwriting
+      - name: Verify all archives and unchanged tag, then attach without overwriting
         run: |
           set -euo pipefail
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)" = "$RELEASE_COMMIT"
           test "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq .draft)" = false
-          for platform in windows-x86_64 linux-x86_64; do
+          for platform in windows-x86_64 linux-x86_64 linux-aarch64; do
             archive="incoming/portable-$platform/deadspace-$RELEASE_TAG-$platform-portable.zip"
             python tools/release_package.py verify --tag "$RELEASE_TAG" --commit "$RELEASE_COMMIT" --platform "$platform" --archive "$archive"
           done
@@ -180,4 +250,6 @@ jobs:
             "incoming/portable-windows-x86_64/deadspace-$RELEASE_TAG-windows-x86_64-portable.zip" \
             "incoming/portable-windows-x86_64/deadspace-$RELEASE_TAG-windows-x86_64-portable.zip.sha256" \
             "incoming/portable-linux-x86_64/deadspace-$RELEASE_TAG-linux-x86_64-portable.zip" \
-            "incoming/portable-linux-x86_64/deadspace-$RELEASE_TAG-linux-x86_64-portable.zip.sha256"
+            "incoming/portable-linux-x86_64/deadspace-$RELEASE_TAG-linux-x86_64-portable.zip.sha256" \
+            "incoming/portable-linux-aarch64/deadspace-$RELEASE_TAG-linux-aarch64-portable.zip" \
+            "incoming/portable-linux-aarch64/deadspace-$RELEASE_TAG-linux-aarch64-portable.zip.sha256"

@@ -74,7 +74,7 @@ def verify_stage(stage, platform, commit, tag):
         raise ValueError("incomplete release staging")
     verify_linux_elf(paths[binary], platform)
     # Older release tags do not contain these explicitly allowlisted guides.
-    optional_docs = {"docs/debug_menu.md", "docs/APK_IMPORT.md", "docs/ANDROID_ASSET_SUPPORT.md",
+    optional_docs = {"CREDITS.md", "docs/debug_menu.md", "docs/APK_IMPORT.md", "docs/ANDROID_ASSET_SUPPORT.md",
                      "docs/RENDERING.md", "docs/NATIVE_PREPARATION.md"}
     if any(n not in required | optional_docs and not n.startswith("licenses/") for n in paths):
         raise ValueError("unexpected file outside the release allowlist")

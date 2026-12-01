@@ -69,8 +69,8 @@ To test persistence across launches, use a copied profile with `--data` **withou
 
 ## Keyboard shortcuts and debug views
 
-The debug keys (backtick, F5-F10, F12, Left Alt) are listed with the other bindings in
-[CONTROLS.md](CONTROLS.md). Each view below can also be toggled from the console; `/debug_off` turns
+The debug keys (backtick, F5-F10, F12, Left Alt) are listed in the
+[online player guide](https://dafioram.github.io/dead-space-mobile-pc/#controls). Each view below can also be toggled from the console; `/debug_off` turns
 all four off.
 
 ### Debug views
@@ -90,7 +90,7 @@ all four off.
 - **Interaction** (F10, `/debug_interact`): cyan = the area in front of the player that E checks,
   white = usable objects' zones, orange = kinesis targets, green = what E would pick. F9 instead writes
   an interaction report (what E would use and every usable object nearby) to `deadspace.log`.
-  See [How E picks](CONTROLS.md#how-e-picks).
+  See [How interaction picks targets](CONTROLS.md#how-interaction-picks-targets).
 
 F8 switches between the Legacy and Native renderers. Renderer effects and overlays can differ between
 them. F8 and graphics options may persist settings during a normal run; use `--no-save` for isolated

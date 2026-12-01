@@ -20,7 +20,7 @@ have not been comprehensively validated for gameplay and timing.
 
 Native offers anisotropic texture filtering, improved depth precision, ambient occlusion,
 bloom/sharpening, dynamic lights, shadows and specular highlights. Configure these in
-Options > Graphics (see [Controls and options](CONTROLS.md)); some depend on driver capabilities.
+Options > Graphics (see [Controls configuration and options](CONTROLS.md#options-menu-and-port_settingsini)); some depend on driver capabilities.
 Native CPU vertex/normal preparation is optimized by default; its reference mode and validation scope
 are documented in [Native preparation](NATIVE_PREPARATION.md).
 

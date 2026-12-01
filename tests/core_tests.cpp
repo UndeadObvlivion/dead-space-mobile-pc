@@ -557,6 +557,23 @@ void test_menu_window_cache() {
         cache.retire(owner.address);
         require(!cache.find(owner, frame), "every repeated exit retires the previous instance");
     }
+
+    // window_content_view must preserve already-aligned native draw rects without
+    // adding a second widescreen margin, while applying horizontal and valid vertical scroll.
+    {
+        WindowView aligned{bench, 10, {88.5f, 52.0f, 392.0f, 200.0f}, -392, -45, 0x70000, 0x80000};
+        float ox = 0, oy = 0, rect[4] = {};
+        menu_nav::window_content_view(aligned, ox, oy, rect);
+        require(rect[0] == 88.5f && rect[1] == 52.0f && rect[2] == 392.0f && rect[3] == 200.0f,
+                "aligned ScrollingWindow clip rect must not be shifted a second time");
+        require(ox == 88.5f - 392.0f && oy == 52.0f - 45.0f,
+                "content origin combines aligned rect origin with active scroll offsets");
+
+        WindowView horiz_only = aligned;
+        horiz_only.scroll_y = std::numeric_limits<int32_t>::min();
+        menu_nav::window_content_view(horiz_only, ox, oy, rect);
+        require(oy == 52.0f, "horizontal-only sentinel scroll_y must be treated as zero");
+    }
 }
 
 void test_scripted_input_ownership() {

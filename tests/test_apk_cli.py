@@ -17,10 +17,18 @@ class CliTests(unittest.TestCase):
         self.apk = self.root / "fixture.apk"
         self.dest = self.root / "game"
 
-    def archive(self, reanimated=False):
+    def archive(self, mode="original"):
         with zipfile.ZipFile(self.apk, "w") as z:
-            z.writestr("assets/game/libDeadSpace32.so" if reanimated else "lib/armeabi/libDeadSpace.so", arm_header())
-            z.writestr("assets/published/sample", b"synthetic")
+            if mode == "reanimated":
+                z.writestr("assets/game/libDeadSpace32.so", arm_header())
+                z.writestr("assets/game/assets/published/sample", b"synthetic")
+                z.writestr("assets/texture_hd/0123456789abcdef.ktx", b"synthetic ktx")
+            elif mode == "arm64":
+                z.writestr("lib/arm64-v8a/libdsr.so", arm_header().replace(b"ELF\x01", b"ELF\x02"))
+                z.writestr("assets/published/sample", b"synthetic")
+            else:
+                z.writestr("lib/armeabi/libDeadSpace.so", arm_header())
+                z.writestr("assets/published/sample", b"synthetic")
 
     def run_cli(self, args):
         env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
@@ -48,11 +56,20 @@ class CliTests(unittest.TestCase):
         self.assertIn(b"--game-dir", result.stdout)
         self.assertEqual(list(self.root.iterdir()), [])
 
-    def test_reanimated_refused_before_destination_writes(self):
-        self.archive(reanimated=True)
+    def test_reanimated_import_only_stages_nested_assets_and_hd_ktx(self):
+        self.archive("reanimated")
+        dest = self.root / "reanimated-game"
+        result = self.run_cli(["--apk", self.apk, "--game-dir", dest, "--import-only"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((dest / "assets/published/sample").read_bytes(), b"synthetic")
+        self.assertEqual((dest / "texture_hd/0123456789abcdef.ktx").read_bytes(), b"synthetic ktx")
+        self.assertTrue((dest / "atc_textures").exists())
+
+    def test_arm64_only_refused_before_destination_writes(self):
+        self.archive("arm64")
         result = self.run_cli(["--apk", self.apk, "--game-dir", self.root / "new-parent/game", "--import-only"])
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn(b"Reanimated", result.stdout)
+        self.assertIn(b"ARM64", result.stdout)
         self.assertFalse((self.root / "new-parent").exists())
 
     def test_normal_file_argument_conflicts_exit_early(self):

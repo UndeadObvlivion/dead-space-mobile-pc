@@ -18,7 +18,7 @@ Game files and profiles:
   -h, --help                 Print this help and exit without starting the game.
   --assets DIR               Extracted assets directory (gamedata/assets).
   --lib FILE                 Matching libDeadSpace.so (gamedata/libDeadSpace.so).
-  --apk FILE                 Import an original-layout ARM32 APK (A-D inventory).
+  --apk FILE                 Import a supported ARM32 APK (original, legacy, or Reanimated).
   --game-dir DIR             Game-data root for import OR reuse (assets + library).
                              Default: gamedata beside executable. No profile change.
   --import-only              With --apk and explicit --game-dir: extract and exit
@@ -71,7 +71,8 @@ Example:
 
 Import writes a fresh staged directory; identical existing data is reused, while
 different existing data is refused unchanged (choose a fresh --game-dir).
-Reanimated/HD is detected and refused BEFORE extraction; support is planned.
+Reanimated nested ARM32 APKs are supported; optional HD KTX packs are staged to
+texture_hd/ and respect Options > Graphics > Texture Packs.
 --game-dir cannot be mixed with --assets/--lib; --data is independent. In
 --import-only mode redirect stdout to keep import diagnostics; no default log.
 

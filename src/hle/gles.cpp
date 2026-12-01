@@ -13,6 +13,8 @@
 #include "hle/gles.h"
 #include "host_file.h"
 #include "hle/presentation_target.h"
+#include "ktx_texture.h"
+#include "tex_decode.h"
 #include "texpack.h"
 #include "hle/hle.h"
 #include "render/native.h"
@@ -104,9 +106,12 @@ GLuint g_bound_tex[4] = {};
 
 struct TexInfo {
     bool replaced = false;  // its image comes from a texture pack (the game's own mip levels are not used)
-    int w = 0, h = 0;
+    int w = 0, h = 0;       // guest-requested level-0 dimensions
+    int uploaded_w = 0, uploaded_h = 0;  // actual host GL level-0 dimensions when replaced
+    std::vector<u8> orig_rgba;           // saved stock level-0 RGBA for safe glTexSubImage2D fallback
     int crop[4] = {0, 0, 0, 0};
 };
+GLint g_max_tex_size = 4096;
 std::unordered_map<GLuint, TexInfo> g_tex;
 std::unordered_map<GLuint, std::vector<u8>> g_buf_shadow;
 std::unordered_map<GLuint, u32> g_buf_mapped;  // buffer -> guest mapping
@@ -256,203 +261,12 @@ void set_array(int k, GLint size, GLenum type, GLsizei stride, u32 ptr) {
 }
 
 // ---------------------------------------------------------------- texture decoding
-// ETC2 RGB block (superset of ETC1: adds T, H and planar modes). out: 16 x RGBA, row-major.
-void decode_etc2_color(const u8* b, u8* out) {
-    static const int etc1_tbl[8][4] = {{2, 8, -2, -8}, {5, 17, -5, -17}, {9, 29, -9, -29}, {13, 42, -13, -42},
-                                       {18, 60, -18, -60}, {24, 80, -24, -80}, {33, 106, -33, -106},
-                                       {47, 183, -47, -183}};
-    static const int dist[8] = {3, 6, 11, 16, 23, 32, 41, 64};
-    u32 hi = (u32(b[0]) << 24) | (u32(b[1]) << 16) | (u32(b[2]) << 8) | b[3];
-    u32 lo = (u32(b[4]) << 24) | (u32(b[5]) << 16) | (u32(b[6]) << 8) | b[7];
-    auto cl = [](int v) { return v < 0 ? 0 : v > 255 ? 255 : v; };
-    auto idx = [&](int x, int y) {
-        int i = x * 4 + y;
-        return int(((lo >> i) & 1) | (((lo >> (i + 16)) & 1) << 1));
-    };
-    auto put = [&](int x, int y, int r, int g, int bl) {
-        u8* p = out + (y * 4 + x) * 4;
-        p[0] = u8(cl(r));
-        p[1] = u8(cl(g));
-        p[2] = u8(cl(bl));
-        p[3] = 255;
-    };
-    bool diff = (hi >> 1) & 1, flip = hi & 1;
-    int base[2][3];
-    if (diff) {
-        int r = (hi >> 27) & 31, g = (hi >> 19) & 31, bl = (hi >> 11) & 31;
-        auto s3 = [](int v) { return v & 4 ? v - 8 : v; };
-        int r2 = r + s3((hi >> 24) & 7), g2 = g + s3((hi >> 16) & 7), b2 = bl + s3((hi >> 8) & 7);
-        if (r2 < 0 || r2 > 31) {  // T mode
-            int R1 = int((((hi >> 27) & 3) << 2) | ((hi >> 24) & 3)), G1 = (hi >> 20) & 15, B1 = (hi >> 16) & 15;
-            int R2 = (hi >> 12) & 15, G2 = (hi >> 8) & 15, B2 = (hi >> 4) & 15;
-            int d = dist[(((hi >> 2) & 3) << 1) | (hi & 1)];
-            int p[4][3] = {{R1 * 17, G1 * 17, B1 * 17}, {R2 * 17 + d, G2 * 17 + d, B2 * 17 + d},
-                           {R2 * 17, G2 * 17, B2 * 17}, {R2 * 17 - d, G2 * 17 - d, B2 * 17 - d}};
-            for (int x = 0; x < 4; x++)
-                for (int y = 0; y < 4; y++) {
-                    int* c = p[idx(x, y)];
-                    put(x, y, c[0], c[1], c[2]);
-                }
-            return;
-        }
-        if (g2 < 0 || g2 > 31) {  // H mode
-            int R1 = (hi >> 27) & 15, G1 = int((((hi >> 24) & 7) << 1) | ((hi >> 20) & 1));
-            int B1 = int((((hi >> 19) & 1) << 3) | ((hi >> 15) & 7));
-            int R2 = (hi >> 11) & 15, G2 = (hi >> 7) & 15, B2 = (hi >> 3) & 15;
-            int o1 = (R1 << 8) | (G1 << 4) | B1, o2 = (R2 << 8) | (G2 << 4) | B2;
-            int d = dist[(((hi >> 2) & 1) << 2) | ((hi & 1) << 1) | (o1 >= o2 ? 1 : 0)];
-            int p[4][3] = {{R1 * 17 + d, G1 * 17 + d, B1 * 17 + d}, {R1 * 17 - d, G1 * 17 - d, B1 * 17 - d},
-                           {R2 * 17 + d, G2 * 17 + d, B2 * 17 + d}, {R2 * 17 - d, G2 * 17 - d, B2 * 17 - d}};
-            for (int x = 0; x < 4; x++)
-                for (int y = 0; y < 4; y++) {
-                    int* c = p[idx(x, y)];
-                    put(x, y, c[0], c[1], c[2]);
-                }
-            return;
-        }
-        if (b2 < 0 || b2 > 31) {  // planar
-            int R0 = (hi >> 25) & 63, G0 = int((((hi >> 24) & 1) << 6) | ((hi >> 17) & 63));
-            int B0 = int((((hi >> 16) & 1) << 5) | (((hi >> 11) & 3) << 3) | ((hi >> 7) & 7));
-            int RH = int((((hi >> 2) & 31) << 1) | (hi & 1)), GH = (lo >> 25) & 127, BH = (lo >> 19) & 63;
-            int RV = (lo >> 13) & 63, GV = (lo >> 6) & 127, BV = lo & 63;
-            auto e6 = [](int v) { return (v << 2) | (v >> 4); };
-            auto e7 = [](int v) { return (v << 1) | (v >> 6); };
-            int O[3] = {e6(R0), e7(G0), e6(B0)}, H[3] = {e6(RH), e7(GH), e6(BH)}, V[3] = {e6(RV), e7(GV), e6(BV)};
-            for (int x = 0; x < 4; x++)
-                for (int y = 0; y < 4; y++) {
-                    int c[3];
-                    for (int k = 0; k < 3; k++) c[k] = (x * (H[k] - O[k]) + y * (V[k] - O[k]) + 4 * O[k] + 2) >> 2;
-                    put(x, y, c[0], c[1], c[2]);
-                }
-            return;
-        }
-        auto e5 = [](int v) { return (v << 3) | (v >> 2); };
-        base[0][0] = e5(r); base[0][1] = e5(g); base[0][2] = e5(bl);
-        base[1][0] = e5(r2); base[1][1] = e5(g2); base[1][2] = e5(b2);
-    } else {
-        base[0][0] = ((hi >> 28) & 15) * 17; base[1][0] = ((hi >> 24) & 15) * 17;
-        base[0][1] = ((hi >> 20) & 15) * 17; base[1][1] = ((hi >> 16) & 15) * 17;
-        base[0][2] = ((hi >> 12) & 15) * 17; base[1][2] = ((hi >> 8) & 15) * 17;
-    }
-    int t[2] = {int((hi >> 5) & 7), int((hi >> 2) & 7)};
-    for (int x = 0; x < 4; x++)
-        for (int y = 0; y < 4; y++) {
-            int sub = flip ? (y >= 2) : (x >= 2);
-            int m = etc1_tbl[t[sub]][idx(x, y)];
-            put(x, y, base[sub][0] + m, base[sub][1] + m, base[sub][2] + m);
-        }
-}
-
-// EAC alpha block (as used by ETC2 RGBA8)
-void decode_eac_alpha(const u8* b, u8* out) {
-    static const int tbl[16][8] = {
-        {-3, -6, -9, -15, 2, 5, 8, 14}, {-3, -7, -10, -13, 2, 6, 9, 12}, {-2, -5, -8, -13, 1, 4, 7, 12},
-        {-2, -4, -6, -13, 1, 3, 5, 12}, {-3, -6, -8, -12, 2, 5, 7, 11}, {-3, -7, -9, -11, 2, 6, 8, 10},
-        {-4, -7, -8, -11, 3, 6, 7, 10}, {-3, -5, -8, -11, 2, 4, 7, 10}, {-2, -6, -8, -10, 1, 5, 7, 9},
-        {-2, -5, -8, -10, 1, 4, 7, 9},  {-2, -4, -8, -10, 1, 3, 7, 9},  {-2, -5, -7, -10, 1, 4, 6, 9},
-        {-3, -4, -7, -10, 2, 3, 6, 9},  {-1, -2, -3, -10, 0, 1, 2, 9},  {-4, -6, -8, -9, 3, 5, 7, 8},
-        {-3, -5, -7, -9, 2, 4, 6, 8}};
-    int base = b[0], mult = b[1] >> 4;
-    const int* t = tbl[b[1] & 15];
-    u64 bits = 0;
-    for (int i = 0; i < 6; i++) bits = (bits << 8) | b[2 + i];
-    for (int x = 0; x < 4; x++)
-        for (int y = 0; y < 4; y++) {
-            int i = x * 4 + y;
-            int v = base + t[(bits >> (45 - 3 * i)) & 7] * mult;
-            out[(y * 4 + x) * 4 + 3] = u8(v < 0 ? 0 : v > 255 ? 255 : v);
-        }
-}
-
-// rgba: 16-byte EAC+ETC2 blocks; otherwise 8-byte ETC2 (or ETC1) color blocks.
-std::vector<u8> decode_etc2(const u8* src, int w, int h, bool rgba) {
-    std::vector<u8> img(size_t(w) * h * 4);
-    int bw = (w + 3) / 4, bh = (h + 3) / 4, bsize = rgba ? 16 : 8;
-    u8 blk[64];
-    for (int by = 0; by < bh; by++)
-        for (int bx = 0; bx < bw; bx++) {
-            const u8* b = src + (size_t(by) * bw + bx) * bsize;
-            decode_etc2_color(b + (rgba ? 8 : 0), blk);
-            if (rgba) decode_eac_alpha(b, blk);
-            for (int y = 0; y < 4; y++)
-                for (int x = 0; x < 4; x++) {
-                    int px = bx * 4 + x, py = by * 4 + y;
-                    if (px < w && py < h) std::memcpy(&img[(size_t(py) * w + px) * 4], &blk[(y * 4 + x) * 4], 4);
-                }
-        }
-    return img;
-}
-
-// AMD/Qualcomm ATC (ATITC). Color block: c0 = method bit + RGB555, c1 = RGB565, 2-bit indices.
-void decode_atc_color(const u8* b, u8* out /* 16 x RGBA */) {
-    u32 c0 = b[0] | (b[1] << 8), c1 = b[2] | (b[3] << 8);
-    auto e5 = [](u32 v) { return int((v << 3) | (v >> 2)); };
-    auto e6 = [](u32 v) { return int((v << 2) | (v >> 4)); };
-    int col[4][3];
-    int a[3] = {e5((c0 >> 10) & 31), e5((c0 >> 5) & 31), e5(c0 & 31)};
-    int z[3] = {e5((c1 >> 11) & 31), e6((c1 >> 5) & 63), e5(c1 & 31)};
-    for (int k = 0; k < 3; k++) {
-        if (!(c0 & 0x8000)) {
-            col[0][k] = a[k];
-            col[1][k] = (5 * a[k] + 3 * z[k]) / 8;
-            col[2][k] = (3 * a[k] + 5 * z[k]) / 8;
-            col[3][k] = z[k];
-        } else {
-            col[0][k] = 0;
-            col[1][k] = std::max(0, a[k] - z[k] / 4);
-            col[2][k] = a[k];
-            col[3][k] = z[k];
-        }
-    }
-    u32 idx = b[4] | (b[5] << 8) | (b[6] << 16) | (u32(b[7]) << 24);
-    for (int i = 0; i < 16; i++) {
-        int s = (idx >> (2 * i)) & 3;
-        out[i * 4 + 0] = u8(col[s][0]);
-        out[i * 4 + 1] = u8(col[s][1]);
-        out[i * 4 + 2] = u8(col[s][2]);
-        out[i * 4 + 3] = 255;
-    }
-}
-
-// DXT5-style interpolated alpha block
-void decode_interp_alpha(const u8* b, u8* out) {
-    int a0 = b[0], a1 = b[1];
-    int pal[8] = {a0, a1};
-    if (a0 > a1)
-        for (int i = 1; i < 7; i++) pal[i + 1] = ((7 - i) * a0 + i * a1) / 7;
-    else {
-        for (int i = 1; i < 5; i++) pal[i + 1] = ((5 - i) * a0 + i * a1) / 5;
-        pal[6] = 0;
-        pal[7] = 255;
-    }
-    u64 bits = 0;
-    for (int i = 0; i < 6; i++) bits |= u64(b[2 + i]) << (8 * i);
-    for (int i = 0; i < 16; i++) out[i * 4 + 3] = u8(pal[(bits >> (3 * i)) & 7]);
-}
-
-constexpr GLenum k_ATC_RGB = 0x8C92, k_ATC_RGBA_EXPLICIT = 0x8C93, k_ATC_RGBA_INTERP = 0x87EE;
-
-std::vector<u8> decode_atc(GLenum fmt, const u8* src, int w, int h) {
-    std::vector<u8> img(size_t(w) * h * 4);
-    int bw = (w + 3) / 4, bh = (h + 3) / 4;
-    int bsize = fmt == k_ATC_RGB ? 8 : 16;
-    u8 blk[64];
-    for (int by = 0; by < bh; by++)
-        for (int bx = 0; bx < bw; bx++) {
-            const u8* b = src + (size_t(by) * bw + bx) * bsize;
-            decode_atc_color(b + (bsize - 8), blk);
-            if (fmt == k_ATC_RGBA_EXPLICIT)
-                for (int i = 0; i < 16; i++) blk[i * 4 + 3] = u8(((b[i / 2] >> ((i & 1) * 4)) & 15) * 17);
-            else if (fmt == k_ATC_RGBA_INTERP)
-                decode_interp_alpha(b, blk);
-            for (int y = 0; y < 4; y++)
-                for (int x = 0; x < 4; x++) {
-                    int px = bx * 4 + x, py = by * 4 + y;
-                    if (px < w && py < h) std::memcpy(&img[(size_t(py) * w + px) * 4], &blk[(y * 4 + x) * 4], 4);
-                }
-        }
-    return img;
-}
+// Shared ETC1/ETC2 and ATC decoders live in src/tex_decode.h.
+using tex_decode::decode_atc;
+using tex_decode::decode_etc2;
+constexpr GLenum k_ATC_RGB = tex_decode::k_ATC_RGB;
+constexpr GLenum k_ATC_RGBA_EXPLICIT = tex_decode::k_ATC_RGBA_EXPLICIT;
+constexpr GLenum k_ATC_RGBA_INTERP = tex_decode::k_ATC_RGBA_INTERP;
 
 // GLES1 core paletted textures; returns RGBA8 for every mip level packed in the blob.
 std::vector<std::vector<u8>> decode_palette(GLenum fmt, const u8* src, int w, int h, int levels) {
@@ -571,6 +385,9 @@ void gles_init_host() {
     load(p_glRenderbufferStorage, "glRenderbufferStorage");
     load(p_glGetRenderbufferParameteriv, "glGetRenderbufferParameteriv");
     load(p_glGenerateMipmap, "glGenerateMipmap");
+    GLint max_tex = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_tex);
+    if (max_tex >= 256) g_max_tex_size = max_tex;
     LOGI("host GL: %s | %s | %s", glGetString(GL_VENDOR), glGetString(GL_RENDERER), glGetString(GL_VERSION));
 }
 
@@ -939,24 +756,150 @@ void present_read(int w, int h, void* rgba) {
     glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
 }
 
+size_t uncompressed_bpp(GLenum fmt, GLenum type) {
+    constexpr GLenum k_USHORT_4444 = 0x8033, k_USHORT_5551 = 0x8034, k_USHORT_565 = 0x8363;
+    if (type == k_USHORT_565 || type == k_USHORT_4444 || type == k_USHORT_5551) return 2;
+    if (type != GL_UNSIGNED_BYTE) return 0;
+    switch (fmt) {
+    case GL_RGBA: return 4;
+    case GL_RGB: return 3;
+    case GL_LUMINANCE_ALPHA: return 2;
+    case GL_LUMINANCE:
+    case GL_ALPHA: return 1;
+    default: return 0;
+    }
+}
+
+u64 raw_tex_upload_hash(GLenum fmt, GLenum type, int w, int h, u32 guest_addr, const u8* src) {
+    if (!src || !guest_addr || w <= 0 || h <= 0 || texpack::hd_ktx_files() == 0) return 0;
+    const size_t bpp = uncompressed_bpp(fmt, type);
+    if (!bpp) return 0;
+    GLint align = 4;
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &align);
+    const size_t row_bytes = size_t(w) * bpp;
+    const size_t stride = align > 1 ? ((row_bytes + size_t(align) - 1) & ~(size_t(align) - 1)) : row_bytes;
+    const u64 need = u64(h - 1) * stride + row_bytes;
+    if (need > UINT32_MAX || !mem::range_mapped(guest_addr, u32(need))) return 0;
+    if (stride == row_bytes) {
+        return ktx::fnv1a_64_upload_hash(u32(w), u32(h), u32(fmt), src, row_bytes * size_t(h));
+    }
+    std::vector<u8> packed(row_bytes * size_t(h));
+    for (int y = 0; y < h; ++y) std::memcpy(&packed[size_t(y) * row_bytes], src + size_t(y) * stride, row_bytes);
+    return ktx::fnv1a_64_upload_hash(u32(w), u32(h), u32(fmt), packed.data(), packed.size());
+}
+
+std::vector<u8> decode_uncompressed_to_rgba(GLenum fmt, GLenum type, int w, int h, const u8* src) {
+    constexpr GLenum k_USHORT_4444 = 0x8033, k_USHORT_5551 = 0x8034, k_USHORT_565 = 0x8363;
+    const size_t bpp = uncompressed_bpp(fmt, type);
+    if (!bpp || !src || w <= 0 || h <= 0) return {};
+    GLint align = 4;
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &align);
+    const size_t row_bytes = size_t(w) * bpp;
+    const size_t stride = align > 1 ? ((row_bytes + size_t(align) - 1) & ~(size_t(align) - 1)) : row_bytes;
+    std::vector<u8> rgba(size_t(w) * size_t(h) * 4);
+    for (int y = 0; y < h; ++y) {
+        const u8* row = src + size_t(y) * stride;
+        for (int x = 0; x < w; ++x) {
+            u8* o = &rgba[(size_t(y) * size_t(w) + size_t(x)) * 4];
+            if (type == k_USHORT_565) {
+                u16 v = u16(row[x * 2] | (row[x * 2 + 1] << 8));
+                o[0] = u8(((v >> 11) & 31) * 255 / 31);
+                o[1] = u8(((v >> 5) & 63) * 255 / 63);
+                o[2] = u8((v & 31) * 255 / 31);
+                o[3] = 255;
+            } else if (type == k_USHORT_4444) {
+                u16 v = u16(row[x * 2] | (row[x * 2 + 1] << 8));
+                o[0] = u8(((v >> 12) & 15) * 17);
+                o[1] = u8(((v >> 8) & 15) * 17);
+                o[2] = u8(((v >> 4) & 15) * 17);
+                o[3] = u8((v & 15) * 17);
+            } else if (type == k_USHORT_5551) {
+                u16 v = u16(row[x * 2] | (row[x * 2 + 1] << 8));
+                o[0] = u8(((v >> 11) & 31) * 255 / 31);
+                o[1] = u8(((v >> 6) & 31) * 255 / 31);
+                o[2] = u8(((v >> 1) & 31) * 255 / 31);
+                o[3] = (v & 1) ? 255 : 0;
+            } else if (fmt == GL_RGBA) {
+                std::memcpy(o, row + x * 4, 4);
+            } else if (fmt == GL_RGB) {
+                o[0] = row[x * 3]; o[1] = row[x * 3 + 1]; o[2] = row[x * 3 + 2]; o[3] = 255;
+            } else if (fmt == GL_LUMINANCE_ALPHA) {
+                o[0] = o[1] = o[2] = row[x * 2]; o[3] = row[x * 2 + 1];
+            } else if (fmt == GL_LUMINANCE) {
+                o[0] = o[1] = o[2] = row[x]; o[3] = 255;
+            } else {  // GL_ALPHA
+                o[0] = o[1] = o[2] = 0; o[3] = row[x];
+            }
+        }
+    }
+    return rgba;
+}
+
+bool try_upload_hd_ktx(GLenum target, GLuint tex, TexInfo& ti, u64 raw_hash,
+                       int orig_w, int orig_h, const u8* orig_rgba) {
+    if (raw_hash == 0 || !texpack::has_hd_ktx(raw_hash)) return false;
+    std::vector<texpack::Image> mips;
+    if (!texpack::load_hd_ktx(raw_hash, int(g_max_tex_size), mips) || mips.empty()) return false;
+    GLint old_align = 4;
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &old_align);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    for (size_t i = 0; i < mips.size(); ++i) {
+        glTexImage2D(target, GLint(i), GL_RGBA, mips[i].w, mips[i].h, 0, GL_RGBA, GL_UNSIGNED_BYTE, mips[i].px.data());
+    }
+    glPixelStorei(GL_UNPACK_ALIGNMENT, old_align);
+    if ((mips.size() == 1 || mips.back().w > 1 || mips.back().h > 1) && p_glGenerateMipmap) {
+        p_glGenerateMipmap(target);
+    }
+    render::texture_format(tex, GL_RGBA);
+    render::texture_game_mipmaps(tex);
+    size_t summary = 0;
+    for (size_t i = 0; i < mips.size(); ++i) {
+        summary = i;
+        if (mips[i].w <= 256 && mips[i].h <= 256) break;
+    }
+    render::texture_pixels(tex, mips[summary].px.data(), mips[summary].w, mips[summary].h);
+    ti.replaced = true;
+    ti.uploaded_w = mips[0].w;
+    ti.uploaded_h = mips[0].h;
+    if (orig_rgba && orig_w > 0 && orig_h > 0) {
+        ti.orig_rgba.assign(orig_rgba, orig_rgba + size_t(orig_w) * size_t(orig_h) * 4);
+    } else {
+        ti.orig_rgba.clear();
+    }
+    LOGD("texture pack: HD KTX %016llx replaces %dx%d (%dx%d, %zu mips)",
+         static_cast<unsigned long long>(raw_hash), orig_w, orig_h, mips[0].w, mips[0].h, mips.size());
+    return true;
+}
+
 // Uploads one decoded RGBA level of the bound texture. Level 0 is shown to the texture pack first: if it
-// has a replacement, that goes up instead (with mipmaps of its own) and the game's further levels of this
-// texture are dropped.
-void upload_rgba(GLenum target, GLint level, int w, int h, const u8* px) {
+// has a PNG or HD KTX replacement, that goes up instead (with mipmaps of its own) and the game's further
+// levels of this texture are dropped.
+void upload_rgba(GLenum target, GLint level, int w, int h, const u8* px, u64 raw_hash = 0) {
     const GLuint tex = g_bound_tex[g_active_unit];
     TexInfo& ti = g_tex[tex];
     if (level <= 0 && target == GL_TEXTURE_2D) {
+        ti.replaced = false;
+        ti.uploaded_w = 0;
+        ti.uploaded_h = 0;
+        ti.orig_rgba.clear();
         const texpack::Image* rep = texpack::on_upload(tex, px, w, h);
-        if (rep) render::texture_pixels(tex, rep->px.data(), rep->w, rep->h);
-        else render::texture_pixels(tex, px, w, h);
-        ti.replaced = rep != nullptr;
         if (rep) {
+            render::texture_pixels(tex, rep->px.data(), rep->w, rep->h);
+            ti.replaced = true;
+            ti.uploaded_w = rep->w;
+            ti.uploaded_h = rep->h;
+            ti.orig_rgba.assign(px, px + size_t(w) * size_t(h) * 4);
+            GLint old_align = 4;
+            glGetIntegerv(GL_UNPACK_ALIGNMENT, &old_align);
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
             glTexImage2D(target, 0, GL_RGBA, rep->w, rep->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rep->px.data());
+            glPixelStorei(GL_UNPACK_ALIGNMENT, old_align);
             if (p_glGenerateMipmap) p_glGenerateMipmap(target);
             render::texture_game_mipmaps(tex);
             return;
         }
+        if (try_upload_hd_ktx(target, tex, ti, raw_hash, w, h, px)) return;
+        render::texture_pixels(tex, px, w, h);
     } else if (ti.replaced) {
         return;
     }
@@ -1386,46 +1329,78 @@ void register_gles() {
         GLint level = GLint(c.arg(1)), ifmt = GLint(c.arg(2));
         GLsizei w = GLsizei(c.arg(3)), h = GLsizei(c.arg(4));
         GLenum fmt = c.arg(6), type = c.arg(7);
+        const GLuint tex = g_bound_tex[g_active_unit];
+        auto& t = g_tex[tex];
         if (level == 0) {
-            auto& t = g_tex[g_bound_tex[g_active_unit]];
             t.w = w;
             t.h = h;
+            t.replaced = false;
+            t.uploaded_w = 0;
+            t.uploaded_h = 0;
+            t.orig_rgba.clear();
+        } else if (target == GL_TEXTURE_2D && t.replaced) {
+            return;
         }
         if (ifmt == k_RGB565_OES) ifmt = GL_RGB;
-        if (level == 0) render::texture_format(g_bound_tex[g_active_unit], fmt);
-        render::texture_level(g_bound_tex[g_active_unit], level);
-        LOGD("glTexImage2D tex=%u level=%d ifmt=0x%x %dx%d fmt=0x%x type=0x%x", g_bound_tex[g_active_unit], level, ifmt, w, h, fmt, type);
+        if (level == 0) render::texture_format(tex, fmt);
+        render::texture_level(tex, level);
+        LOGD("glTexImage2D tex=%u level=%d ifmt=0x%x %dx%d fmt=0x%x type=0x%x", tex, level, ifmt, w, h, fmt, type);
+        const u32 data_addr = c.arg(8);
+        const u8* src = static_cast<const u8*>(hp(data_addr));
+        const u64 raw_hash = (target == GL_TEXTURE_2D && level == 0) ? raw_tex_upload_hash(fmt, type, w, h, data_addr, src) : 0;
         // plain RGBA / RGB images can be replaced by a texture pack like the compressed ones
-        if (target == GL_TEXTURE_2D && type == GL_UNSIGNED_BYTE && (fmt == GL_RGBA || fmt == GL_RGB) && c.arg(8) && w >= 8 && h >= 8) {
-            const u8* src = static_cast<const u8*>(hp(c.arg(8)));
+        if (target == GL_TEXTURE_2D && type == GL_UNSIGNED_BYTE && (fmt == GL_RGBA || fmt == GL_RGB) && src && w >= 8 && h >= 8) {
             if (fmt == GL_RGBA) {
-                std::vector<u8> tight;
-                upload_rgba(target, level, w, h, src);
+                upload_rgba(target, level, w, h, src, raw_hash);
             } else {
                 std::vector<u8> rgba(size_t(w) * size_t(h) * 4);
-                const size_t row = (size_t(w) * 3 + 3) & ~size_t(3);  // (rows are 4-byte aligned by default)
                 GLint align = 4;
                 glGetIntegerv(GL_UNPACK_ALIGNMENT, &align);
-                const size_t stride = align == 1 ? size_t(w) * 3 : row;
+                const size_t row_bytes = size_t(w) * 3;
+                const size_t stride = align > 1 ? ((row_bytes + size_t(align) - 1) & ~(size_t(align) - 1)) : row_bytes;
                 for (int y = 0; y < h; y++)
                     for (int x = 0; x < w; x++) {
                         const u8* p = src + size_t(y) * stride + size_t(x) * 3;
                         u8* o = &rgba[(size_t(y) * size_t(w) + size_t(x)) * 4];
                         o[0] = p[0], o[1] = p[1], o[2] = p[2], o[3] = 255;
                     }
-                GLint old = 4;
-                glGetIntegerv(GL_UNPACK_ALIGNMENT, &old);
                 glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-                upload_rgba(target, level, w, h, rgba.data());
-                glPixelStorei(GL_UNPACK_ALIGNMENT, old);
+                upload_rgba(target, level, w, h, rgba.data(), raw_hash);
+                glPixelStorei(GL_UNPACK_ALIGNMENT, align);
             }
             return;
         }
-        glTexImage2D(target, level, ifmt, w, h, GLint(c.arg(5)), fmt, type, hp(c.arg(8)));
+        if (target == GL_TEXTURE_2D && level == 0 && raw_hash != 0 && texpack::has_hd_ktx(raw_hash)) {
+            std::vector<u8> orig = decode_uncompressed_to_rgba(fmt, type, w, h, src);
+            if (try_upload_hd_ktx(target, tex, t, raw_hash, w, h, orig.empty() ? nullptr : orig.data())) return;
+        }
+        glTexImage2D(target, level, ifmt, w, h, GLint(c.arg(5)), fmt, type, src);
     });
     reg("glTexSubImage2D", [](Ctx& c) {
-        render::texture_level(g_bound_tex[g_active_unit], GLint(c.arg(1)));
-        glTexSubImage2D(c.arg(0), GLint(c.arg(1)), GLint(c.arg(2)), GLint(c.arg(3)), GLsizei(c.arg(4)),
+        const GLuint tex = g_bound_tex[g_active_unit];
+        const GLint level = GLint(c.arg(1));
+        auto it = g_tex.find(tex);
+        if (it != g_tex.end() && it->second.replaced) {
+            TexInfo& ti = it->second;
+            if (ti.uploaded_w != ti.w || ti.uploaded_h != ti.h) {
+                if (level == 0 && ti.w > 0 && ti.h > 0 && !ti.orig_rgba.empty()) {
+                    GLint old_align = 4;
+                    glGetIntegerv(GL_UNPACK_ALIGNMENT, &old_align);
+                    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+                    glTexImage2D(c.arg(0), 0, GL_RGBA, ti.w, ti.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, ti.orig_rgba.data());
+                    glPixelStorei(GL_UNPACK_ALIGNMENT, old_align);
+                    render::texture_pixels(tex, ti.orig_rgba.data(), ti.w, ti.h);
+                    ti.replaced = false;
+                    ti.uploaded_w = ti.w;
+                    ti.uploaded_h = ti.h;
+                    ti.orig_rgba.clear();
+                } else {
+                    return;
+                }
+            }
+        }
+        render::texture_level(tex, level);
+        glTexSubImage2D(c.arg(0), level, GLint(c.arg(2)), GLint(c.arg(3)), GLsizei(c.arg(4)),
                         GLsizei(c.arg(5)), c.arg(6), c.arg(7), hp(c.arg(8)));
     });
     reg("glCompressedTexImage2D", [](Ctx& c) {
@@ -1437,12 +1412,24 @@ void register_gles() {
             LOGW("glCompressedTexImage2D: invalid input fmt=0x%x %dx%d size=%d addr=%08x", fmt, w, h, size, addr);
             return;
         }
+        const GLuint tex = g_bound_tex[g_active_unit];
+        if (level > 0 && target == GL_TEXTURE_2D) {
+            auto it = g_tex.find(tex);
+            if (it != g_tex.end() && it->second.replaced) return;
+        }
         const u8* data = static_cast<const u8*>(hp(addr));
         if (level <= 0) {
-            auto& t = g_tex[g_bound_tex[g_active_unit]];
+            auto& t = g_tex[tex];
             t.w = w;
             t.h = h;
+            t.replaced = false;
+            t.uploaded_w = 0;
+            t.uploaded_h = 0;
+            t.orig_rgba.clear();
         }
+        const u64 raw_hash = (level <= 0 && target == GL_TEXTURE_2D && texpack::hd_ktx_files() > 0)
+                                 ? ktx::fnv1a_64_upload_hash(u32(w), u32(h), u32(fmt), data, size_t(size))
+                                 : 0;
         if (!g_dump_dir.empty() && level == 0) {
             static int n = 0;
             char name[512];
@@ -1452,22 +1439,27 @@ void register_gles() {
                 std::fclose(f);
             }
         }
-        LOGD("glCompressedTexImage2D tex=%u level=%d fmt=0x%x %dx%d", g_bound_tex[g_active_unit], level, fmt, w, h);
+        LOGD("glCompressedTexImage2D tex=%u level=%d fmt=0x%x %dx%d", tex, level, fmt, w, h);
         auto block_bytes = [&](bool alpha) -> u64 {
             return ((u64(w) + 3) / 4) * ((u64(h) + 3) / 4) * (alpha ? 16u : 8u);
         };
-        if (level <= 0) render::texture_format(g_bound_tex[g_active_unit], GL_RGBA);  // every compressed path decodes to RGBA
-        render::texture_level(g_bound_tex[g_active_unit], level < 0 ? 0 : level);
-        if (level < 0) render::texture_game_mipmaps(g_bound_tex[g_active_unit]);  // paletted: -level extra mip levels
+        if (level <= 0) render::texture_format(tex, GL_RGBA);  // every compressed path decodes to RGBA
+        render::texture_level(tex, level < 0 ? 0 : level);
+        if (level < 0) render::texture_game_mipmaps(tex);  // paletted: -level extra mip levels
+        auto try_fast_hd = [&]() {
+            return level <= 0 && raw_hash != 0 && !texpack::need_decoded_stock() &&
+                   try_upload_hd_ktx(target, tex, g_tex[tex], raw_hash, w, h, nullptr);
+        };
         if (fmt == k_ATC_RGB || fmt == k_ATC_RGBA_EXPLICIT || fmt == k_ATC_RGBA_INTERP) {
             if (u64(size) < block_bytes(fmt != k_ATC_RGB)) {
                 LOGW("glCompressedTexImage2D: truncated ATC/ETC2 payload (%d < %llu)", size, (unsigned long long)block_bytes(fmt != k_ATC_RGB));
                 return;
             }
+            if (try_fast_hd()) return;
             // The fan-fixed APK re-encoded its ATC textures as ETC2 (same block sizes) but the game still
             // labels them ATC. A pristine APK has real ATC data: --atc-textures selects that decoder.
             auto img = g_real_atc ? decode_atc(fmt, data, w, h) : decode_etc2(data, w, h, fmt != k_ATC_RGB);
-            upload_rgba(target, level, w, h, img.data());
+            upload_rgba(target, level, w, h, img.data(), raw_hash);
             return;
         }
         if (fmt == 0x9274 || fmt == 0x9278) {  // genuine ETC2 RGB8 / RGBA8_EAC
@@ -1475,8 +1467,9 @@ void register_gles() {
                 LOGW("glCompressedTexImage2D: truncated ETC2 payload (%d < %llu)", size, (unsigned long long)block_bytes(fmt == 0x9278));
                 return;
             }
+            if (try_fast_hd()) return;
             auto img = decode_etc2(data, w, h, fmt == 0x9278);
-            upload_rgba(target, level, w, h, img.data());
+            upload_rgba(target, level, w, h, img.data(), raw_hash);
             return;
         }
         if (fmt == k_ETC1_RGB8_OES) {
@@ -1484,8 +1477,9 @@ void register_gles() {
                 LOGW("glCompressedTexImage2D: truncated ETC1 payload (%d < %llu)", size, (unsigned long long)block_bytes(false));
                 return;
             }
+            if (try_fast_hd()) return;
             auto img = decode_etc2(data, w, h, false);
-            upload_rgba(target, level, w, h, img.data());
+            upload_rgba(target, level, w, h, img.data(), raw_hash);
             return;
         }
         if (fmt >= k_PALETTE4_RGB8_OES && fmt <= k_PALETTE8_RGB5_A1_OES) {
@@ -1505,8 +1499,9 @@ void register_gles() {
                 LOGW("glCompressedTexImage2D: truncated palette payload (%d < %llu)", size, (unsigned long long)need);
                 return;
             }
+            if (try_fast_hd()) return;
             auto imgs = decode_palette(fmt, data, w, h, levels);
-            for (int l = 0; l < levels; l++) upload_rgba(target, l, std::max(1, w >> l), std::max(1, h >> l), imgs[l].data());
+            for (int l = 0; l < levels; l++) upload_rgba(target, l, std::max(1, w >> l), std::max(1, h >> l), imgs[l].data(), l == 0 ? raw_hash : 0);
             return;
         }
         char b[64];
@@ -1525,6 +1520,10 @@ void register_gles() {
             auto& t = g_tex[g_bound_tex[g_active_unit]];
             t.w = int(c.arg(5));
             t.h = int(c.arg(6));
+            t.replaced = false;
+            t.uploaded_w = 0;
+            t.uploaded_h = 0;
+            t.orig_rgba.clear();
         }
         GLint fb = begin_guest_read();
         glCopyTexImage2D(c.arg(0), GLint(c.arg(1)), c.arg(2), GLint(c.arg(3)), GLint(c.arg(4)), GLsizei(c.arg(5)),

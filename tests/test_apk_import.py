@@ -135,11 +135,47 @@ class ApkImportTests(unittest.TestCase):
                 self.assertFalse(self.dest.exists())
                 self.assertFalse((self.root / "escaped.txt").exists())
 
-    def test_reanimated_placeholder_and_arm64_explanation(self):
-        self.write_archive("assets/game/libDeadSpace32.so")
-        result = self.run_import(False)
-        self.assertIn(b"Reanimated", result.stdout)
-        self.assertFalse(self.dest.exists())
+    def test_reanimated_nested_and_hd_ktx_and_arm64_explanation(self):
+        with zipfile.ZipFile(self.apk, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("assets/game/libDeadSpace32.so", arm_header())
+            archive.writestr("assets/game/assets/published/sample.txt", b"reanimated stock asset")
+            archive.writestr("assets/splash/logo.png", b"ignored splash")
+            archive.writestr("lib/arm64-v8a/libdsr.so", arm_header().replace(b"ELF\x01", b"ELF\x02"))
+            archive.writestr("assets/texture_hd/0123456789ABCDEF.ktx", b"synthetic ktx a")
+            archive.writestr("assets/texture_hd/fedcba9876543210.ktx", b"synthetic ktx b")
+            archive.writestr("assets/texture_hd/not_a_hash.ktx", b"ignored bad name")
+            archive.writestr("assets/texture_hd/0123456789abcdef.txt", b"ignored non ktx")
+        self.run_import(True)
+        self.assertEqual((self.dest / "libDeadSpace.so").read_bytes(), arm_header())
+        self.assertEqual((self.dest / "assets/published/sample.txt").read_bytes(), b"reanimated stock asset")
+        self.assertTrue((self.dest / "atc_textures").exists())
+        self.assertFalse((self.dest / "assets/splash").exists())
+        self.assertFalse((self.dest / "assets/game").exists())
+        self.assertFalse((self.dest / "lib").exists())
+        self.assertEqual((self.dest / "texture_hd/0123456789abcdef.ktx").read_bytes(), b"synthetic ktx a")
+        self.assertEqual((self.dest / "texture_hd/fedcba9876543210.ktx").read_bytes(), b"synthetic ktx b")
+        self.assertFalse((self.dest / "texture_hd/not_a_hash.ktx").exists())
+        self.assertFalse((self.dest / "texture_hd/0123456789abcdef.txt").exists())
+        info = (self.dest / "IMPORT_INFO.txt").read_text(encoding="utf-8")
+        self.assertIn("layout=reanimated-nested", info)
+        self.assertIn("hd_ktx_count=2", info)
+
+        # Identical re-import reuses without writes.
+        before = self.snapshot()
+        result = self.run_import(True)
+        self.assertIn(b"REUSED", result.stdout)
+        self.assertEqual(before, self.snapshot())
+
+        # Changed HD KTX payload must refuse without overwriting existing tree.
+        with zipfile.ZipFile(self.apk, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("assets/game/libDeadSpace32.so", arm_header())
+            archive.writestr("assets/game/assets/published/sample.txt", b"reanimated stock asset")
+            archive.writestr("assets/texture_hd/0123456789abcdef.ktx", b"changed ktx a")
+        self.run_import(False)
+        self.assertEqual(before, self.snapshot())
+
+        # ARM64-only APK (no supported ARM32 core) is still refused cleanly.
+        shutil.rmtree(self.dest)
         self.write_archive("lib/arm64-v8a/libdsr.so", data=arm_header().replace(b"ELF\x01", b"ELF\x02"))
         result = self.run_import(False)
         self.assertIn(b"ARM64", result.stdout)

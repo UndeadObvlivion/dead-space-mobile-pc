@@ -1446,11 +1446,16 @@ void register_gles() {
         if (level <= 0) render::texture_format(tex, GL_RGBA);  // every compressed path decodes to RGBA
         render::texture_level(tex, level < 0 ? 0 : level);
         if (level < 0) render::texture_game_mipmaps(tex);  // paletted: -level extra mip levels
+        auto try_fast_hd = [&]() {
+            return level <= 0 && raw_hash != 0 && !texpack::need_decoded_stock() &&
+                   try_upload_hd_ktx(target, tex, g_tex[tex], raw_hash, w, h, nullptr);
+        };
         if (fmt == k_ATC_RGB || fmt == k_ATC_RGBA_EXPLICIT || fmt == k_ATC_RGBA_INTERP) {
             if (u64(size) < block_bytes(fmt != k_ATC_RGB)) {
                 LOGW("glCompressedTexImage2D: truncated ATC/ETC2 payload (%d < %llu)", size, (unsigned long long)block_bytes(fmt != k_ATC_RGB));
                 return;
             }
+            if (try_fast_hd()) return;
             // The fan-fixed APK re-encoded its ATC textures as ETC2 (same block sizes) but the game still
             // labels them ATC. A pristine APK has real ATC data: --atc-textures selects that decoder.
             auto img = g_real_atc ? decode_atc(fmt, data, w, h) : decode_etc2(data, w, h, fmt != k_ATC_RGB);
@@ -1462,6 +1467,7 @@ void register_gles() {
                 LOGW("glCompressedTexImage2D: truncated ETC2 payload (%d < %llu)", size, (unsigned long long)block_bytes(fmt == 0x9278));
                 return;
             }
+            if (try_fast_hd()) return;
             auto img = decode_etc2(data, w, h, fmt == 0x9278);
             upload_rgba(target, level, w, h, img.data(), raw_hash);
             return;
@@ -1471,6 +1477,7 @@ void register_gles() {
                 LOGW("glCompressedTexImage2D: truncated ETC1 payload (%d < %llu)", size, (unsigned long long)block_bytes(false));
                 return;
             }
+            if (try_fast_hd()) return;
             auto img = decode_etc2(data, w, h, false);
             upload_rgba(target, level, w, h, img.data(), raw_hash);
             return;
@@ -1492,6 +1499,7 @@ void register_gles() {
                 LOGW("glCompressedTexImage2D: truncated palette payload (%d < %llu)", size, (unsigned long long)need);
                 return;
             }
+            if (try_fast_hd()) return;
             auto imgs = decode_palette(fmt, data, w, h, levels);
             for (int l = 0; l < levels; l++) upload_rgba(target, l, std::max(1, w >> l), std::max(1, h >> l), imgs[l].data(), l == 0 ? raw_hash : 0);
             return;

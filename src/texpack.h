@@ -33,6 +33,7 @@ void on_delete(unsigned tex);
 u32 hash_of(unsigned tex);  // 0 = unknown
 
 // Optional 64-bit raw upload hash HD KTX1 texture packs (decoded on demand; not cached in RAM).
+bool need_decoded_stock();  // true if PNG packs or texture dumping require decoded stock RGBA
 bool has_hd_ktx(u64 raw_hash64);
 bool load_hd_ktx(u64 raw_hash64, int max_gl_dim, std::vector<Image>& mips_out);
 

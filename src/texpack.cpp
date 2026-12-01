@@ -249,6 +249,7 @@ void init(const std::string& base, bool packs_enabled, bool dump, const std::str
 bool packs_enabled() { return g_enabled; }
 int pack_files() { return int(g_files.size() + g_hd_ktx.size()); }
 int hd_ktx_files() { return int(g_hd_ktx.size()); }
+bool need_decoded_stock() { return g_dump || (g_enabled && !g_files.empty()); }
 
 bool has_hd_ktx(u64 raw_hash64) {
     return g_enabled && raw_hash64 != 0 && !g_hd_failed.count(raw_hash64) && g_hd_ktx.count(raw_hash64) != 0;

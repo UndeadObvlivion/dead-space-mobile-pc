@@ -168,7 +168,13 @@ void test_texpack_hd_ktx_loading() {
     // Packs enabled: finds all 3 hashes; mods/textures overrides texture_hd.
     texpack::init(base, true, false, hd_str);
     require(texpack::hd_ktx_files() == 3, "discovers all unique HD KTX hashes");
+    require(!texpack::need_decoded_stock(), "no PNG pack or dump means stock decode can be skipped on HD KTX hit");
     require(texpack::has_hd_ktx(h_hd) && texpack::has_hd_ktx(h_override), "has_hd_ktx finds staged hashes");
+
+    // Dump mode requires decoded stock RGBA.
+    texpack::init(base, true, true, hd_str);
+    require(texpack::need_decoded_stock(), "dump mode requires decoded stock RGBA");
+    texpack::init(base, true, false, hd_str);
 
     // Mip clamping: 8x8 with max_gl_dim=4 starts at 4x4 (3 mips: 4x4, 2x2, 1x1).
     std::vector<texpack::Image> mips;

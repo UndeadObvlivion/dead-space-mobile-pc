@@ -258,8 +258,15 @@ int main(int argc, char** argv) {
             }
         }
         else if (a == "--log") logfile = next();
-        else if (a == "--width") g_config.screen_w = std::stoi(next()), res_set = true;
-        else if (a == "--height") g_config.screen_h = std::stoi(next()), res_set = true;
+        else if (a == "--width" || a == "--height") {
+            int val = 0;
+            if (!render::gl_caps::parse_positive_int(next(), val)) {
+                std::fprintf(stderr, "%s requires a positive integer\n", a.c_str());
+                return 2;
+            }
+            (a == "--width" ? g_config.screen_w : g_config.screen_h) = val;
+            res_set = true;
+        }
         else if (a == "--fullscreen") g_config.fullscreen = true;
         else if (a == "--verbose" || a == "-v") logging::g_verbose = true;
         else if (a == "--fps") fps_arg = std::stoi(next());
@@ -438,6 +445,12 @@ int main(int argc, char** argv) {
     if (!res_set && have_desk) {
         g_config.screen_w = std::max(desk.w, desk.h);
         g_config.screen_h = std::min(desk.w, desk.h);
+    }
+    LOGI("resolution: %dx%d (%s)", g_config.screen_w, g_config.screen_h, res_set ? "CLI" : "desktop");
+    if (render::gl_caps::is_below_min_render_target(g_config.screen_w, g_config.screen_h)) {
+        LOGW("resolution %dx%d is not supported (below minimum %dx%d); UI or rendering may not work properly",
+             g_config.screen_w, g_config.screen_h,
+             render::gl_caps::kMinRenderWidth, render::gl_caps::kMinRenderHeight);
     }
     // a windowed start gets a window that fits comfortably on the desktop
     int win_w0 = g_config.screen_w, win_h0 = g_config.screen_h;

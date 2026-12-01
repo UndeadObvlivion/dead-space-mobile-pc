@@ -44,6 +44,18 @@ class HelpTests(unittest.TestCase):
                 self.assertIn("--native-prep requires optimized or reference", result.stderr)
                 self.assertEqual(list(root.iterdir()), [], "invalid mode must exit before profiles/logs/window/game")
 
+    def test_invalid_resolution_exits_before_game_startup(self):
+        for args in (["--width", "0"], ["--height", "0"], ["--width", "-640"], ["--height", "abc"],
+                     ["--width"], ["--height"]):
+            with self.subTest(args=args), tempfile.TemporaryDirectory(prefix="deadspace-res-cli-") as directory:
+                root = Path(directory)
+                result = subprocess.run([str(self.executable), "--log", str(root / "game.log"),
+                                         "--data", str(root / "userdata"), *args],
+                                        cwd=root, capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("requires a positive integer", result.stderr)
+                self.assertEqual(list(root.iterdir()), [], "invalid resolution must exit before profiles/logs/window/game")
+
     def test_debug_guide_covers_command_names(self):
         root = Path(__file__).resolve().parents[1]
         guide = (root / "docs/debug_menu.md").read_text(encoding="utf-8")

@@ -249,6 +249,19 @@ void test_char_signedness_and_fixed_width_abi() {
     hle::ArgReader ar = hle::ArgReader::slots(regs.ctx, 0);
     std::string formatted = hle::format("%hhd,%hhd,%hhu", ar);
     require(formatted == "-1,-128,255", "printf %hhd/%hhu must follow explicit signed/unsigned semantics");
+    require(render::gl_caps::is_below_min_render_target(100, 100), "100x100 is below 320x240 minimum");
+    require(render::gl_caps::is_below_min_render_target(640, 120), "640x120 is below 320x240 minimum (height)");
+    require(render::gl_caps::is_below_min_render_target(200, 480), "200x480 is below 320x240 minimum (width)");
+    require(!render::gl_caps::is_below_min_render_target(320, 240), "exact minimum 320x240 is supported");
+    require(!render::gl_caps::is_below_min_render_target(1920, 1080), "1920x1080 is supported");
+    int parsed = 0;
+    require(!render::gl_caps::parse_positive_int("0", parsed) &&
+                !render::gl_caps::parse_positive_int("-1", parsed) &&
+                !render::gl_caps::parse_positive_int("", parsed) &&
+                !render::gl_caps::parse_positive_int("640px", parsed) &&
+                !render::gl_caps::parse_positive_int("999999999999", parsed) &&
+                render::gl_caps::parse_positive_int("640", parsed) && parsed == 640,
+            "parse_positive_int rejects zero/negative/malformed values and accepts positive integers");
 }
 
 }  // namespace

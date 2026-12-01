@@ -124,6 +124,10 @@ Rough order, not firm:
 
 Pull requests are welcome. Read the [development and private-data rules](docs/DEVELOPMENT.md) first. Never attach APKs, assets, saves or dumps.
 
+## Credits
+
+See [CREDITS.md](CREDITS.md) for contributors and acknowledgments.
+
 ## Legal
 
 This is a fan project for people who own the game. The repository and the installer contain none of the

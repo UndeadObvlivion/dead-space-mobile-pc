@@ -11,6 +11,7 @@
 #include <string>
 
 #include "asset_file.h"
+#include "control_dispatch.h"
 #include "floor_snap_policy.h"
 #include "interaction_geometry.h"
 #include "input_policy.h"
@@ -98,6 +99,46 @@ void test_settings(const fs::path& root) {
             "erase_prefix removes matching keys from disk");
     require(contents.find("padbind_rig = Touchpad") != std::string::npos,
             "erase_prefix preserves unrelated keys on disk");
+
+    // Fresh install seeding: must not eagerly create port_settings.ini, must persist
+    // control_preset=modern once any setting is written later, and must also flush
+    // immediately if an earlier startup write (e.g. --msaa 0) already created the file.
+    auto fresh_late = root / "fresh_late.ini";
+    settings::load(fresh_late.string());
+    {
+        auto p = input::resolve_initial_preset(settings::loaded_from_file(), settings::get_string("control_preset", ""));
+        require(p == input::ControlPreset::modern, "fresh install starts on modern preset");
+        settings::seed_string("control_preset", input::preset_setting_name(p));
+        require(!fs::exists(fresh_late), "seed_string must not eagerly create absent settings file");
+        settings::set_int("anisotropy", 1);
+    }
+    settings::load(fresh_late.string());
+    require(settings::loaded_from_file() &&
+                input::resolve_initial_preset(settings::loaded_from_file(), settings::get_string("control_preset", "")) ==
+                    input::ControlPreset::modern,
+            "fresh install keeps modern preset after saving an unrelated setting");
+
+    auto fresh_early = root / "fresh_early.ini";
+    settings::load(fresh_early.string());
+    settings::set_int("msaa", 0);  // e.g. --msaa 0 before input::install()
+    {
+        auto p = input::resolve_initial_preset(settings::loaded_from_file(), settings::get_string("control_preset", ""));
+        require(p == input::ControlPreset::modern, "fresh install with early --msaa still resolves modern");
+        settings::seed_string("control_preset", input::preset_setting_name(p));
+    }
+    settings::load(fresh_early.string());
+    require(settings::loaded_from_file() &&
+                input::resolve_initial_preset(settings::loaded_from_file(), settings::get_string("control_preset", "")) ==
+                    input::ControlPreset::modern,
+            "fresh install keeps modern preset when an earlier startup write created port_settings.ini");
+
+    // Pre-existing port_settings.ini without control_preset preserves Classic Port for upgrading users.
+    auto legacy_path = root / "legacy.ini";
+    std::ofstream(legacy_path) << "msaa = 4\n";
+    settings::load(legacy_path.string());
+    require(input::resolve_initial_preset(settings::loaded_from_file(), settings::get_string("control_preset", "")) ==
+                input::ControlPreset::classic,
+            "pre-existing settings file without control_preset remains classic");
 }
 
 void test_interaction_geometry() {

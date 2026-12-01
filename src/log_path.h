@@ -25,7 +25,15 @@ inline std::string& app_root_storage() {
     static std::string s;
     return s;
 }
+inline std::string& app_root_raw_storage() {
+    static std::string s;
+    return s;
+}
 inline std::string& data_root_storage() {
+    static std::string s;
+    return s;
+}
+inline std::string& data_root_raw_storage() {
     static std::string s;
     return s;
 }
@@ -108,18 +116,25 @@ inline std::string default_home_dir() {
 inline void set_path_roots(const std::string& app_root, const std::string& data_root = {}) {
     std::lock_guard lk(detail::path_root_mutex());
     detail::app_root_storage() = detail::normalize_root(app_root);
-    if (!data_root.empty()) detail::data_root_storage() = detail::normalize_root(data_root);
+    detail::app_root_raw_storage() = detail::normalize_path(app_root);
+    if (!data_root.empty()) {
+        detail::data_root_storage() = detail::normalize_root(data_root);
+        detail::data_root_raw_storage() = detail::normalize_path(data_root);
+    }
 }
 
 inline void set_profile_root(const std::string& data_root) {
     std::lock_guard lk(detail::path_root_mutex());
     detail::data_root_storage() = detail::normalize_root(data_root);
+    detail::data_root_raw_storage() = detail::normalize_path(data_root);
 }
 
 inline void clear_path_roots() {
     std::lock_guard lk(detail::path_root_mutex());
     detail::app_root_storage().clear();
+    detail::app_root_raw_storage().clear();
     detail::data_root_storage().clear();
+    detail::data_root_raw_storage().clear();
 }
 
 // Formats a filesystem path for log output:
@@ -130,15 +145,19 @@ inline void clear_path_roots() {
 inline std::string display_path(const std::string& raw, const std::string& home_override = {}) {
     const std::string norm = detail::normalize_path(raw);
     if (norm.empty()) return norm;
-    std::string app_root, data_root;
+    std::string app_root, app_root_raw, data_root, data_root_raw;
     {
         std::lock_guard lk(detail::path_root_mutex());
         app_root = detail::app_root_storage();
+        app_root_raw = detail::app_root_raw_storage();
         data_root = detail::data_root_storage();
+        data_root_raw = detail::data_root_raw_storage();
     }
     std::string rel;
-    if (detail::strip_prefix(norm, app_root, rel)) return rel.empty() ? "." : rel;
-    if (detail::strip_prefix(norm, data_root, rel)) return rel.empty() ? "userdata" : ("userdata/" + rel);
+    if (detail::strip_prefix(norm, app_root, rel) || detail::strip_prefix(norm, app_root_raw, rel))
+        return rel.empty() ? "." : rel;
+    if (detail::strip_prefix(norm, data_root, rel) || detail::strip_prefix(norm, data_root_raw, rel))
+        return rel.empty() ? "userdata" : ("userdata/" + rel);
     const std::string home = home_override.empty() ? detail::default_home_dir() : detail::normalize_path(home_override);
     if (detail::strip_prefix(norm, home, rel)) return rel.empty() ? "~" : ("~/" + rel);
     return norm;

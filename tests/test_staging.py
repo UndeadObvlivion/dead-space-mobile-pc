@@ -30,6 +30,13 @@ def synthetic_elf(machine, *, elf_class=2, elf_data=1, e_type=3):
     return bytes(buf)
 
 
+def synthetic_macho(cputype=0x0100000C, filetype=2, magic=0xFEEDFACF):
+    """Minimal 32-byte synthetic 64-bit Mach-O header with zero instructions."""
+    buf = bytearray(32)
+    struct.pack_into("<IIII", buf, 0, magic, cputype, 0, filetype)
+    return bytes(buf)
+
+
 class StagingTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -46,10 +53,11 @@ class StagingTests(unittest.TestCase):
             path.write_text("synthetic test input", encoding="utf-8")
         (self.build / "deadspace").write_bytes(synthetic_elf(62))
 
-    def stage(self, platform="linux-x86_64", prefix=True):
+    def stage(self, platform="linux-x86_64", prefix=True, extra_args=()):
         args = ["stage_build.py", "--platform", platform, "--build-dir", str(self.build), "--output", str(self.output)]
         if prefix:
             args += ["--mingw-prefix", str(self.root / "mingw")]
+        args += list(extra_args)
         with patch.object(staging, "ROOT", self.root), patch.object(sys, "argv", args), \
                 patch("subprocess.check_output", return_value="synthetic-revision\n"), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -168,6 +176,43 @@ class StagingTests(unittest.TestCase):
                 (self.build / "deadspace").write_bytes(payload)
                 with self.assertRaises(SystemExit):
                     self.stage(platform, prefix=False)
+                self.assertFalse(self.output.exists())
+
+    def test_macos_arm64_staging_dylibs_and_playtest_guide(self):
+        (self.build / "deadspace").write_bytes(synthetic_macho(0x0100000C, 2))
+        (self.root / "docs/MACOS_PLAYTEST.md").write_text("synthetic macOS guide", encoding="utf-8")
+        lib_dir = self.build / "macos-libs"
+        lib_dir.mkdir()
+        (lib_dir / "libSDL2-2.0.0.dylib").write_bytes(synthetic_macho(0x0100000C, 6))
+        lic_dir = self.build / "macos-licenses" / "sdl2"
+        lic_dir.mkdir(parents=True)
+        (lic_dir / "LICENSE.txt").write_text("synthetic SDL2 license", encoding="utf-8")
+        self.stage("macos-arm64", prefix=False, extra_args=[
+            "--macos-lib-dir", str(lib_dir),
+            "--macos-license-dir", str(self.build / "macos-licenses"),
+        ])
+        self.assertTrue((self.output / "deadspace").is_file())
+        self.assertTrue((self.output / "lib/libSDL2-2.0.0.dylib").is_file())
+        self.assertTrue((self.output / "docs/MACOS_PLAYTEST.md").is_file())
+        self.assertTrue((self.output / "licenses/oaknut.txt").is_file())
+        self.assertTrue((self.output / "licenses/sdl2/LICENSE.txt").is_file())
+        self.assertFalse((self.output / "licenses/xbyak.txt").exists())
+        info = (self.output / "BUILD_INFO.txt").read_text(encoding="utf-8")
+        self.assertIn("EXPERIMENTAL PLAYTEST", info)
+        self.assertIn("Legacy renderer only", info)
+
+    def test_macos_wrong_macho_rejected(self):
+        cases = [
+            synthetic_macho(0x01000007, 2),       # x86_64 Mach-O labeled arm64
+            synthetic_macho(0x0100000C, 6),       # dylib where executable expected
+            synthetic_elf(183),                   # Linux ELF64 labeled macOS
+            b"\xcf\xfa\xed\xfe",                  # truncated
+        ]
+        for payload in cases:
+            with self.subTest(size=len(payload)):
+                (self.build / "deadspace").write_bytes(payload)
+                with self.assertRaises(SystemExit):
+                    self.stage("macos-arm64", prefix=False)
                 self.assertFalse(self.output.exists())
 
 

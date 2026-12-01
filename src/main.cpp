@@ -234,6 +234,10 @@ int main(int argc, char** argv) {
     int msaa_arg = -1;
     bool crash_test = false;
     bool dump_png = false;
+#ifdef __APPLE__
+    // Playtest macOS builds default to verbose logging so testers' logs include full diagnostics.
+    logging::g_verbose = true;
+#endif
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
@@ -343,6 +347,9 @@ int main(int argc, char** argv) {
     logging::set_path_roots(base);
     if (logfile.empty()) logfile = base + "deadspace.log";
     logging::open_file(logfile.c_str());
+#ifdef __APPLE__
+    LOGI("macOS ARM64 playtest build: Legacy renderer only (Native renderer disabled); verbose logging enabled by default");
+#endif
     render::set_vertex_prep_optimized(optimized_native_prep);
     LOGI("native CPU prep: mode=%s (Native renderer only; no cross-draw geometry caching)",
          optimized_native_prep ? "optimized" : "reference");
@@ -379,11 +386,18 @@ int main(int argc, char** argv) {
                                : first_existing({gamedata + "/libDeadSpace.so"});
     if (data.empty()) data = base + "userdata";
     if (assets.empty() || lib.empty()) {
-        LOGE("could not find the game files. Run once with --apk <Dead Space APK> (or put the APK next to the exe)");
+        LOGE("could not find the game files. Run once with --apk <Dead Space APK> (or put the APK next to the executable)");
+#ifdef __APPLE__
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dead Space",
+                                 "Game data not found.\n\nPut your Dead Space APK next to deadspace and start it again, "
+                                 "or run from Terminal:\n  ./deadspace --apk <path to APK>",
+                                 nullptr);
+#else
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dead Space",
                                  "Game data not found.\n\nRun the installer again and pick your Dead Space APK, or put the APK next to deadspace.exe and start it "
                                  "again, or run:  deadspace --apk <path to APK>",
                                  nullptr);
+#endif
         return 1;
     }
     if (no_save) {
@@ -483,6 +497,7 @@ int main(int argc, char** argv) {
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_tex);
         glGetIntegerv(0x84E8 /*GL_MAX_RENDERBUFFER_SIZE*/, &max_rb);
         while (glGetError() != GL_NO_ERROR) {}
+        LOGD("host GL limits: max_texture_size=%d max_renderbuffer_size=%d", max_tex, max_rb);
         int max_dim = (max_tex > 0 && max_rb > 0) ? std::min(max_tex, max_rb) : std::max(max_tex, max_rb);
         int orig_w = g_config.screen_w, orig_h = g_config.screen_h;
         render::gl_caps::clamp_render_target_dims(g_config.screen_w, g_config.screen_h, max_dim);

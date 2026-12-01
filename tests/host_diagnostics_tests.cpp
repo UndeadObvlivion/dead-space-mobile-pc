@@ -12,7 +12,7 @@ namespace {
 struct Line { char level; std::string text; };
 std::vector<Line> lines;
 std::string driver = "x11", error = "synthetic failure";
-int index = 1, refresh = 60, swap = 1, relative = 1;
+int display_index = 1, refresh = 60, swap = 1, relative = 1;
 bool mode_valid = true;
 void require(bool okay, const char* why) { if (!okay) throw std::runtime_error(why); }
 bool contains(const char* text) {
@@ -48,7 +48,7 @@ void write(char level, const char* format, ...) {
 const char* SDL_GetPlatform() { return "synthetic host"; }
 const char* SDL_GetCurrentVideoDriver() { return driver.empty() ? nullptr : driver.c_str(); }
 void SDL_GetVersion(SDL_version* version) { *version = {2, 32, 10}; }
-int SDL_GetWindowDisplayIndex(SDL_Window*) { return index; }
+int SDL_GetWindowDisplayIndex(SDL_Window*) { return display_index; }
 int SDL_GetCurrentDisplayMode(int, SDL_DisplayMode* mode) { mode->refresh_rate = refresh; return mode_valid ? 0 : -1; }
 const char* SDL_GetError() { return error.c_str(); }
 void SDL_GetWindowSize(SDL_Window*, int* width, int* height) { *width = 960; *height = 540; }
@@ -70,6 +70,9 @@ int main() {
         interop.set("DO_NOT_LOG_PRIVATE_SOCKET_PATH");
         lines.clear();host_diagnostics::startup();
         require(contains("wsl_env_hint=1") && !contains("DO_NOT_LOG"), "WSL hint must not expose distro/socket values");
+#elif defined(__APPLE__)
+        require(contains("host_macos:") && contains("kernel_valid=1") && contains("machine=") && contains("page_size=") && contains("rosetta="),
+                "macOS kernel/architecture/page size/Rosetta status queried without shell");
 #endif
         lines.clear();driver = "wayland";session.set("x11");
         host_diagnostics::startup();
@@ -88,7 +91,7 @@ int main() {
         require(contains("mode_valid=1 refresh_hz=0 refresh_known=0 sdl_swap_interval=0"), "unknown refresh distinguished from failure");
         mode_valid = false;refresh = 999;error = "bad\nmode";lines.clear();host_diagnostics::display(&window);
         require(contains("mode_valid=0 refresh_hz=0 refresh_known=0") && contains("error=\"bad?mode\""), "failed query must not claim stale mode");
-        index = -1;lines.clear();host_diagnostics::display(&window);
+        display_index = -1;lines.clear();host_diagnostics::display(&window);
         require(contains("index=-1 mode_valid=0"), "missing display explicit");
         lines.clear();host_diagnostics::mouse_capture(true, 0, "stale error must not be logged");
         require(contains("request=1 result=0 sdl_relative=1") && lines[0].level == 'I' && !contains("stale error"), "capture success reports SDL state only");

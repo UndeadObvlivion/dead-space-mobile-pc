@@ -13,11 +13,32 @@ import zipfile
 from check_assets import check_package, path_problem
 
 
-PLATFORMS = ("windows-x86_64", "linux-x86_64", "linux-aarch64")
+PLATFORMS = ("windows-x86_64", "linux-x86_64", "linux-aarch64", "macos-arm64")
 LINUX_ELF_MACHINE = {
     "linux-x86_64": 62,   # EM_X86_64
     "linux-aarch64": 183, # EM_AARCH64
 }
+MACHO_MAGIC_64_LE = 0xFEEDFACF
+MACHO_CPU_TYPE_ARM64 = 0x0100000C
+MACHO_MH_EXECUTE = 2
+MACHO_MH_DYLIB = 6
+
+
+def verify_macos_macho(path, platform, *, expected_filetype=MACHO_MH_EXECUTE):
+    """Verify a macOS host binary or dylib is a little-endian arm64 Mach-O 64-bit file."""
+    if platform != "macos-arm64":
+        return
+    with Path(path).open("rb") as stream:
+        header = stream.read(32)
+    if len(header) < 32:
+        raise ValueError(f"expected arm64 Mach-O 64-bit binary for {platform}: {path}")
+    magic, cputype, _cpusubtype, filetype = struct.unpack("<IIII", header[:16])
+    if magic != MACHO_MAGIC_64_LE:
+        raise ValueError(f"expected little-endian Mach-O 64-bit magic for {platform} (magic=0x{magic:08x}): {path}")
+    if cputype != MACHO_CPU_TYPE_ARM64:
+        raise ValueError(f"Mach-O CPU type mismatch for {platform}: expected arm64 (0x{MACHO_CPU_TYPE_ARM64:08x}), got 0x{cputype:08x}: {path}")
+    if filetype != expected_filetype:
+        raise ValueError(f"Mach-O filetype mismatch for {platform}: expected {expected_filetype}, got {filetype}: {path}")
 
 
 def verify_linux_elf(path, platform):
@@ -73,11 +94,20 @@ def verify_stage(stage, platform, commit, tag):
     if not required <= paths.keys() or not any(n.startswith("licenses/") for n in paths):
         raise ValueError("incomplete release staging")
     verify_linux_elf(paths[binary], platform)
+    verify_macos_macho(paths[binary], platform, expected_filetype=MACHO_MH_EXECUTE)
     # Older release tags do not contain these explicitly allowlisted guides.
     optional_docs = {"CREDITS.md", "docs/debug_menu.md", "docs/APK_IMPORT.md", "docs/ANDROID_ASSET_SUPPORT.md",
-                     "docs/RENDERING.md", "docs/NATIVE_PREPARATION.md"}
-    if any(n not in required | optional_docs and not n.startswith("licenses/") for n in paths):
-        raise ValueError("unexpected file outside the release allowlist")
+                     "docs/RENDERING.md", "docs/NATIVE_PREPARATION.md", "docs/MACOS_PLAYTEST.md"}
+    def allowed_macos_dylib(name):
+        if platform != "macos-arm64":
+            return False
+        parts = name.split("/")
+        return len(parts) == 2 and parts[0] == "lib" and parts[1].endswith(".dylib") and len(parts[1]) > len(".dylib")
+    for name in paths:
+        if allowed_macos_dylib(name):
+            verify_macos_macho(paths[name], platform, expected_filetype=MACHO_MH_DYLIB)
+        elif name not in required | optional_docs and not name.startswith("licenses/"):
+            raise ValueError(f"unexpected file outside the release allowlist: {name}")
     info = paths["BUILD_INFO.txt"].read_text(encoding="utf-8").splitlines()
     if any(line not in info for line in (f"Platform: {platform}", f"Commit: {commit}", f"Tag: {tag}")):
         raise ValueError("staging provenance does not match the requested release")

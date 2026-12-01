@@ -20,7 +20,11 @@
 #include <io.h>
 #else
 #include <unistd.h>
+#ifdef __linux__
 #include <sys/syscall.h>
+#elif defined(__APPLE__)
+#include <stdio.h>
+#endif
 #endif
 
 #include "ktx_texture.h"
@@ -230,6 +234,23 @@ bool plain(const fs::path& p) {
     return true;
 }
 
+bool is_macos_system_symlink(const fs::path& p) {
+#ifdef __APPLE__
+    const fs::path s = p.lexically_normal();
+    if (s == "/var" || s == "/tmp" || s == "/etc") {
+        std::error_code ec;
+        const fs::path target = fs::read_symlink(s, ec);
+        if (!ec) {
+            const std::string expected = "private/" + s.filename().string();
+            if (target == expected || target == "/" + expected) return true;
+        }
+    }
+#else
+    (void)p;
+#endif
+    return false;
+}
+
 struct Stage {
     fs::path root;
     ~Stage() {
@@ -360,6 +381,10 @@ void publish(const fs::path& stage, const fs::path& dest) {
     if (::syscall(SYS_renameat2, AT_FDCWD, stage.c_str(), AT_FDCWD, dest.c_str(), 1 /*RENAME_NOREPLACE*/) == 0) return;
     int error = errno;
     throw ImportError("directory publication failed without replacement: " + clean(text(dest)) + " (" + std::strerror(error) + ")");
+#elif defined(__APPLE__)
+    if (::renamex_np(stage.c_str(), dest.c_str(), RENAME_EXCL) == 0) return;
+    int error = errno;
+    throw ImportError("directory publication failed without replacement: " + clean(text(dest)) + " (" + std::strerror(error) + ")");
 #else
     // Fail rather than silently using a rename that could replace an existing tree.
     throw ImportError("no no-replace directory publication API on this platform");
@@ -481,7 +506,8 @@ bool import(const std::string& apk_path, const std::string& destination, ImportF
         require(dest.has_filename() && dest != dest.root_path() && plain(dest), "unsafe/reparse game-data destination: " + clean(destination));
         // Reject existing symlink/junction ancestors too, before creating parents.
         for (auto ancestor = dest.parent_path(); !ancestor.empty();) {
-            require(plain(ancestor), "unsafe/reparse destination ancestor: " + clean(text(ancestor)));
+            require(plain(ancestor) || is_macos_system_symlink(ancestor),
+                    "unsafe/reparse destination ancestor: " + clean(text(ancestor)));
             auto parent = ancestor.parent_path();
             if (parent == ancestor) break;
             ancestor = parent;

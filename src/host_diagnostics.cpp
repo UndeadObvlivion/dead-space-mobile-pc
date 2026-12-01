@@ -4,10 +4,13 @@
 #include <SDL.h>
 #include <array>
 #include <cstdlib>
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
 #include <cerrno>
 #include <sys/utsname.h>
 #include <unistd.h>
+#endif
+#ifdef __APPLE__
+#include <sys/sysctl.h>
 #endif
 
 namespace host_diagnostics {
@@ -56,6 +59,29 @@ void startup() {
     const Label session(std::getenv("XDG_SESSION_TYPE")), desktop(std::getenv("XDG_CURRENT_DESKTOP"));
     LOGI("host_linux: xdg_session_type=\"%s\" xdg_current_desktop=\"%s\" wsl_env_hint=%d (environment hints only; x11 may be XWayland, wayland may be nested)",
          session.text(), desktop.text(), present("WSL_INTEROP") || present("WSL_DISTRO_NAME"));
+#elif defined(__APPLE__)
+    const long page_size = ::sysconf(_SC_PAGESIZE);
+    char os_ver_buf[64] = {};
+    size_t os_ver_len = sizeof(os_ver_buf) - 1;
+    const char* os_ver_raw = (sysctlbyname("kern.osproductversion", os_ver_buf, &os_ver_len, nullptr, 0) == 0 && os_ver_buf[0])
+                                 ? os_ver_buf
+                                 : nullptr;
+    const Label os_ver(os_ver_raw);
+    int translated = 0;
+    size_t translated_len = sizeof(translated);
+    const int rosetta = (sysctlbyname("sysctl.proc_translated", &translated, &translated_len, nullptr, 0) == 0) ? (translated ? 1 : 0) : -1;
+    utsname system{};
+    if (uname(&system) == 0) {
+        const Label kernel(system.release), machine(system.machine);
+        LOGI("host_macos: kernel_valid=1 release=\"%s\" machine=\"%s\" os_version=\"%s\" page_size=%ld rosetta=%d",
+             kernel.text(), machine.text(), os_ver.text(), page_size, rosetta);
+    } else {
+        LOGI("host_macos: kernel_valid=0 errno=%d os_version=\"%s\" page_size=%ld rosetta=%d",
+             errno, os_ver.text(), page_size, rosetta);
+    }
+    if (rosetta == 1) {
+        LOGW("host_macos: running under Rosetta 2 translation; native Apple Silicon (arm64) execution is expected");
+    }
 #endif
 }
 

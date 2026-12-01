@@ -7,7 +7,7 @@ import shutil
 import subprocess
 
 from check_assets import check_package
-from release_package import PLATFORMS, release_commit, verify_linux_elf
+from release_package import MACHO_MH_DYLIB, MACHO_MH_EXECUTE, PLATFORMS, release_commit, verify_linux_elf, verify_macos_macho
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,7 +29,7 @@ BUNDLED_NOTICES = {**COMMON_BUNDLED_NOTICES, **X86_64_BUNDLED_NOTICES, **AARCH64
 
 
 def bundled_notices_for(platform):
-    if platform == "linux-aarch64":
+    if platform in ("linux-aarch64", "macos-arm64"):
         return {**COMMON_BUNDLED_NOTICES, **AARCH64_BUNDLED_NOTICES}
     return {**COMMON_BUNDLED_NOTICES, **X86_64_BUNDLED_NOTICES}
 MINGW_NOTICES = ("SDL2", "zlib", "libgcc", "libstdc++", "libwinpthread", "headers", "crt", "libiconv")
@@ -83,6 +83,8 @@ def main():
     parser.add_argument("--build-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--mingw-prefix", type=Path, help="Windows toolchain prefix, e.g. /mingw64")
+    parser.add_argument("--macos-lib-dir", type=Path, help="macOS directory containing bundled arm64 .dylib files")
+    parser.add_argument("--macos-license-dir", type=Path, help="macOS directory containing bundled dylib license notices")
     parser.add_argument("--source-root", type=Path, help="source checkout supplying docs, notices and provenance")
     parser.add_argument("--release-tag", help="require HEAD to match this main-ancestry tag")
     args = parser.parse_args()
@@ -113,6 +115,10 @@ def main():
         guide = root / "docs" / name
         if guide.exists():
             files[guide] = "docs/" + name
+    if args.platform == "macos-arm64":
+        macos_guide = root / "docs" / "MACOS_PLAYTEST.md"
+        if macos_guide.exists():
+            files[macos_guide] = "docs/MACOS_PLAYTEST.md"
     for source, destination in bundled_notices_for(args.platform).items():
         files[root / "external" / "dynarmic" / source] = "licenses/" + destination
     if args.platform == "windows-x86_64":
@@ -122,6 +128,27 @@ def main():
             files.update(collect_mingw_notices(args.mingw_prefix))
         except ValueError as error:
             parser.error(str(error))
+    if args.platform == "macos-arm64":
+        if args.macos_lib_dir:
+            if not args.macos_lib_dir.is_dir() or args.macos_lib_dir.is_symlink():
+                parser.error(f"invalid --macos-lib-dir: {args.macos_lib_dir}")
+            for dylib in sorted(args.macos_lib_dir.iterdir()):
+                if dylib.is_symlink() or not dylib.is_file() or not dylib.name.endswith(".dylib"):
+                    parser.error(f"unexpected entry in --macos-lib-dir: {dylib}")
+                try:
+                    verify_macos_macho(dylib, args.platform, expected_filetype=MACHO_MH_DYLIB)
+                except ValueError as error:
+                    parser.error(str(error))
+                files[dylib] = f"lib/{dylib.name}"
+        if args.macos_license_dir:
+            if not args.macos_license_dir.is_dir() or args.macos_license_dir.is_symlink():
+                parser.error(f"invalid --macos-license-dir: {args.macos_license_dir}")
+            for notice in sorted(args.macos_license_dir.rglob("*")):
+                if notice.is_symlink():
+                    parser.error(f"symlink not allowed in --macos-license-dir: {notice}")
+                if notice.is_file():
+                    rel = notice.relative_to(args.macos_license_dir).as_posix()
+                    files[notice] = f"licenses/{rel}"
     # Refuse reuse rather than risking stale private data or deleting user files.
     if args.output.exists():
         parser.error("output must not already exist; choose a fresh staging directory")
@@ -130,6 +157,7 @@ def main():
             parser.error(f"missing or unsafe allowlisted input: {source}")
     try:
         verify_linux_elf(args.build_dir / executable, args.platform)
+        verify_macos_macho(args.build_dir / executable, args.platform, expected_filetype=MACHO_MH_EXECUTE)
     except ValueError as error:
         parser.error(str(error))
     args.output.mkdir(parents=True)
@@ -137,11 +165,18 @@ def main():
         (args.output / destination).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, args.output / destination)
     build_kind = (f"Tag: {args.release_tag}\nRelease build" if args.release_tag else "Development build")
-    runtime_note = (
-        "Linux ARM64 supports 4096/16384/65536-byte host page sizes (detected at runtime) and requires SDL2, OpenGL, zlib and the host C/C++ runtimes.\n"
-        if args.platform == "linux-aarch64"
-        else "Linux requires SDL2, OpenGL, zlib and the host C/C++ runtimes.\n"
-    )
+    if args.platform == "macos-arm64":
+        runtime_note = (
+            "macOS Apple Silicon (arm64) EXPERIMENTAL PLAYTEST build: Legacy renderer only (Native renderer disabled), "
+            "verbose logging enabled by default, supports 16384-byte host pages, bundles non-system dylibs in lib/ "
+            "(ad-hoc signed; clear Gatekeeper quarantine with: xattr -dr com.apple.quarantine .). See docs/MACOS_PLAYTEST.md.\n"
+        )
+    elif args.platform == "linux-aarch64":
+        runtime_note = (
+            "Linux ARM64 supports 4096/16384/65536-byte host page sizes (detected at runtime) and requires SDL2, OpenGL, zlib and the host C/C++ runtimes.\n"
+        )
+    else:
+        runtime_note = "Linux requires SDL2, OpenGL, zlib and the host C/C++ runtimes.\n"
     (args.output / "BUILD_INFO.txt").write_text(
         f"Platform: {args.platform}\nCommit: {revision}\n"
         f"{build_kind}: no game data included; supply your own APK.\n"

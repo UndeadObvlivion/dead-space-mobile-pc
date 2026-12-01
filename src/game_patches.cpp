@@ -858,8 +858,13 @@ void on_panel_init(cpu::Ctx& c) {
             pw.shown = std::min(idx, int(ids.size()) - 1);
             select(pw.w, pw.shown);
         } else if (r.key == "RENDERER") {
+#ifdef __APPLE__
+            set_options(pw.w, {"PORT_LEGACY"});
+            pw.shown = 0;
+#else
             set_options(pw.w, {"PORT_LEGACY", "PORT_NATIVE"});
             pw.shown = render::enabled() ? 1 : 0;
+#endif
             select(pw.w, pw.shown);
         } else if (r.key == "SMOOTHING" || r.key == "FREE_LOOK") {
             set_options(pw.w, {"NO", "YES"});  // the defaults are Yes, No

@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <locale>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -34,6 +36,21 @@ inline bool resource_value(std::string_view text, uint32_t& value) {
         if (c < '0' || c > '9') return false;
     auto result = std::from_chars(text.data(), text.data() + text.size(), value);
     return result.ec == std::errc{} && result.ptr == text.data() + text.size() && value <= kMaxResource;
+}
+
+// Apple libc++ lacks floating-point std::from_chars; parse strict ASCII decimal floats portably.
+inline bool parse_float(std::string_view text, float& out) {
+    if (text.empty()) return false;
+    for (char c : text) {
+        if ((c < '0' || c > '9') && c != '.' && c != '+' && c != '-' && c != 'e' && c != 'E') return false;
+    }
+    std::istringstream stream{std::string(text)};
+    stream.imbue(std::locale::classic());
+    float value = 0;
+    char extra = 0;
+    if (!(stream >> value) || (stream >> extra) || !std::isfinite(value)) return false;
+    out = value;
+    return true;
 }
 
 // Input has already passed the console's case/space-to-underscore normalization.
@@ -78,9 +95,7 @@ inline Request parse(std::string_view line) {
         break;
     case Kind::enemies:
         if (words.size() == 2 && !words[1].empty()) {
-            auto text = words[1];
-            auto result = std::from_chars(text.data(), text.data() + text.size(), request.radius);
-            if (result.ec != std::errc{} || result.ptr != text.data() + text.size()) request.radius = 0;
+            if (!parse_float(words[1], request.radius)) request.radius = 0;
         } else if (words.size() != 1) request.radius = 0;
         if (!valid_radius(request.radius))
             request.error = "usage: /enemies [RADIUS] (0.1..500 metres; default 30; read-only)";

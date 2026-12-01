@@ -1659,6 +1659,14 @@ bool event(const SDL_Event& e, SDL_Window* win) {
     // death/menu transition occurred in the preceding guest frame, so its first
     // click is not swallowed as fire/look input by stale capture state.
     if (g_mouse_captured && !gameplay_active()) set_gameplay_capture(false);
+    if (e.type == SDL_WINDOWEVENT) {
+        if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST || e.window.event == SDL_WINDOWEVENT_MINIMIZED) {
+            release_all();
+        } else if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
+            g_keys[SDL_SCANCODE_LALT] = (SDL_GetModState() & KMOD_LALT) != 0;
+        }
+        return false;
+    }
     if (pad_event(e)) return true;
     // keyboard or mouse in use again: prompts go back to keys
     if ((e.type == SDL_KEYDOWN && e.key.keysym.unused != kSynth) || e.type == SDL_MOUSEBUTTONDOWN ||

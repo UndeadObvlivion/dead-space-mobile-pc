@@ -23,6 +23,16 @@ struct WindowView {
     uint32_t panel = 0, vtable = 0;
 };
 
+// Compute the content origin (ox, oy) and visible clip rect for a drawn ScrollingWindow.
+// WindowView::rect is captured in ScrollingWindow::draw after native alignment, so it
+// already includes any widescreen horizontal centering margin.
+inline void window_content_view(const WindowView& view, float& ox, float& oy, float rect_out[4]) {
+    std::copy(view.rect.begin(), view.rect.end(), rect_out);
+    ox = rect_out[0] + float(view.scroll_x);
+    const int32_t sy = view.scroll_y;  // INT_MIN-like in horizontal-only windows
+    oy = rect_out[1] + float(sy > -100000 && sy < 100000 ? sy : 0);
+}
+
 class WindowCache {
     struct Entry {
         WindowView view;

@@ -22,6 +22,7 @@
 #include "log.h"
 #include "menu_geometry.h"
 #include "objects.h"
+#include "options_paging.h"
 #include "render/native.h"
 #include "rig_credits.h"
 #include "sbin.h"
@@ -1019,6 +1020,7 @@ std::atomic<u32> g_loading_wait_ticks{0};  // LayerLoadingWait seen updating
 u32 g_window = 0, g_window_vtable = 0, g_window_ticks = 0;  // options window seen recently (its events run every frame)
 int g_cur_page = 1;                    // page the window is on
 u32 g_label_str = 0;                   // the page label's format string (guest wide string, 48 chars)
+Uint64 g_snap_perf_prev = 0;           // last UpdateEvent timestamp during a fast options page snap
 
 bool valid_window(u32 win) {
     return win && mem::range_mapped(win, 0xc8) && (!g_window_vtable || mem::r32(win) == g_window_vtable);
@@ -1027,6 +1029,7 @@ bool valid_window(u32 win) {
 void on_window_delete(cpu::Ctx& c) {
     if (c.reg(0) != g_window) return;
     g_window = g_window_vtable = g_window_ticks = 0;
+    g_snap_perf_prev = 0;
 }
 
 void set_page_label(int page) {
@@ -1053,7 +1056,39 @@ void on_window_event(cpu::Ctx& c) {
     g_window = win;
     g_window_vtable = mem::r32(win);
     g_window_ticks = SDL_GetTicks();
-    if (mem::r32(win + 0xbc) != 0) return;  // snapping animation: the game's own code
+    if (mem::r32(win + 0xbc) != 0) {
+        if (mem::r32(ev + 4) == 10) {  // UpdateEvent: fast ease-out snap (~110-130 ms)
+            const Uint64 now_perf = SDL_GetPerformanceCounter();
+            const double freq = double(SDL_GetPerformanceFrequency());
+            const float dt = (g_snap_perf_prev && freq > 0.0)
+                                 ? float(double(now_perf - g_snap_perf_prev) / freq)
+                                 : (1.0f / 60.0f);
+            g_snap_perf_prev = now_perf;
+            float cur = 0.0f;
+            u32 bits = mem::r32(win + 0xc0);
+            std::memcpy(&cur, &bits, 4);
+            const int target = s32(mem::r32(win + 0xc4));
+            const SnapStep step = advance_options_snap(cur, target, dt);
+            std::memcpy(&bits, &step.pos, 4);
+            const s32 iscroll = step.done ? target : s32(std::lround(step.pos));
+            mem::w32(win + 0xc0, bits);
+            mem::w32(win + 0x9c, u32(iscroll));
+            mem::w32(win + 0x8c, 0);
+            const u32 res = cpu::call(fn_scroll_event, {win, ev}) & 0xff;
+            mem::w32(win + 0x9c, u32(iscroll));
+            mem::w32(win + 0xc0, bits);
+            if (step.done) {
+                mem::w32(win + 0xbc, 0);
+                mem::w32(win + 0xa0, 0);
+                g_snap_perf_prev = 0;
+            }
+            cpu::skip_function(c, u32(s32(int8_t(res))));
+            return;
+        }
+        cpu::skip_function(c, 0);
+        return;
+    }
+    g_snap_perf_prev = 0;
     u32 panel = mem::r32(win + 0x7c);
     if (!panel || !mem::range_mapped(panel, 0x78)) return;
     static u32 rect = mem::heap_alloc(16);
@@ -1095,16 +1130,22 @@ void on_window_event(cpu::Ctx& c) {
         mem::w32(win + 0xc0, bits);
         mem::w32(win + 0xc4, u32(target));
         mem::w32(win + 0xa0, 0);
+        g_snap_perf_prev = SDL_GetPerformanceCounter();
+        const int next_page = std::clamp(page + (mode == 1 ? 1 : -1), 1, pages);
+        g_cur_page = next_page;
+        set_page_label(g_cur_page);
+        g_height_page = g_cur_page;
+        set_panel_height(win, g_cur_page);
         static u32 swipe = guest::wstring("deadspace/ui/swipe");
         cpu::call(fn_play_sound, {swipe});
     }
     cpu::skip_function(c, u32(s32(int8_t(res))));
 }
 
-// Starts the page-turn animation of `win` by `dir` pages, as a swipe would (OptionsWindow snap mode
-// +0xbc 1 = next / 2 = previous, from scroll +0xc0 to target +0xc4).
+// Starts (or retargets) the page-turn animation of `win` by `dir` pages, as a swipe would
+// (OptionsWindow snap mode +0xbc 1 = next / 2 = previous, from scroll +0xc0 to target +0xc4).
 bool turn_page(u32 win, int dir) {
-    if (!valid_window(win) || mem::r32(win + 0xbc) != 0) return false;  // already turning
+    if (!valid_window(win)) return false;
     u32 panel = mem::r32(win + 0x7c);
     if (!panel || !mem::range_mapped(panel, 0x78)) return false;
     static u32 rect = mem::heap_alloc(16);
@@ -1115,17 +1156,24 @@ bool turn_page(u32 win, int dir) {
     int pw = int(mem::r32(panel + 0x70));
     int half = int(-(float(kGamePages * pw) - w)) / 2;  // -(page width), as the game computes it
     if (half == 0) return false;
-    int scroll = s32(mem::r32(win + 0x9c));
-    int p = int(std::ceil(float(scroll) / float(half) - 0.5f)), page = p + 1;
-    if ((dir > 0 && page >= page_count()) || (dir < 0 && page <= 1)) return false;
+    const bool turning = mem::r32(win + 0xbc) != 0;
+    const int scroll = s32(mem::r32(win + 0x9c));
+    const int active_target = s32(mem::r32(win + 0xc4));
+    const PageTurn turn = compute_options_turn(scroll, active_target, turning, half, page_count(), dir);
+    if (!turn.valid) return false;
     float now = float(scroll), zero = 0;
     std::memcpy(&bits, &zero, 4);
     mem::w32(win + 0x8c, bits);
-    mem::w32(win + 0xbc, dir > 0 ? 1u : 2u);
+    mem::w32(win + 0xbc, turn.mode);
     std::memcpy(&bits, &now, 4);
     mem::w32(win + 0xc0, bits);
-    mem::w32(win + 0xc4, u32((p + dir) * half));
+    mem::w32(win + 0xc4, u32(turn.target_scroll));
     mem::w32(win + 0xa0, 0);
+    g_snap_perf_prev = SDL_GetPerformanceCounter();
+    g_cur_page = turn.target_page;
+    set_page_label(g_cur_page);
+    g_height_page = g_cur_page;
+    set_panel_height(win, g_cur_page);
     static u32 swipe = guest::wstring("deadspace/ui/swipe");
     cpu::call(fn_play_sound, {swipe});
     return true;
@@ -1315,6 +1363,7 @@ void set_level_override(const std::string& id) { g_level_override = id; }
 
 bool options_page(int dir) { return window_open() && turn_page(g_window, dir); }
 bool options_open() { return window_open(); }
+bool options_turning() { return window_open() && mem::r32(g_window + 0xbc) != 0; }
 bool loading_wait() { return g_loading_wait_ticks && SDL_GetTicks() - g_loading_wait_ticks < 200; }
 
 // Mouse wheel over the options window: scrolls a category page.

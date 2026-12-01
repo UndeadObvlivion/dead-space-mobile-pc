@@ -78,17 +78,12 @@ void on_window_return(cpu::Ctx& c) {
     g_windows.pop_back();
 }
 // Content offset and visible area of a ScrollingWindow, in layout units: a touch at screen x
-// reaches content at x - rect.x - scroll (ScrollingWindow::onEvent)
+// reaches content at x - rect.x - scroll (ScrollingWindow::onEvent). view->rect is already
+// aligned in screen layout coordinates by ScrollingWindow::draw.
 bool window_view(WindowRef owner, float& ox, float& oy, float r[4]) {
     const auto* view = g_window_views.find(owner, g_frame);
     if (!view) return false;
-    std::copy(view->rect.begin(), view->rect.end(), r);
-    // window layouts sit in a 480-unit frame centred on the (wider) screen
-    float k = std::min(g_screen_w / 480.0f, g_screen_h / 320.0f), margin = (g_screen_w / k - 480.0f) * 0.5f;
-    r[0] += margin;
-    ox = r[0] + float(view->scroll_x);
-    s32 sy = view->scroll_y;  // INT_MIN-like in horizontal-only windows
-    oy = r[1] + float(sy > -100000 && sy < 100000 ? sy : 0);
+    window_content_view(*view, ox, oy, r);
     return true;
 }
 // The entries of the store's list (rows, scrolling vertically) and of the bench's list (pictures, side
@@ -499,19 +494,31 @@ bool event(const SDL_Event& e, bool gameplay_active) {
         return false;
     }
     if (e.type != SDL_KEYDOWN) return false;
-    int dx = 0, dy = 0;
+    int dx = 0, dy = 0, page_dir = 0;
     bool confirm = false;
     switch (e.key.keysym.scancode) {
     case SDL_SCANCODE_W: case SDL_SCANCODE_UP: dy = -1; break;
     case SDL_SCANCODE_S: case SDL_SCANCODE_DOWN: dy = 1; break;
     case SDL_SCANCODE_A: case SDL_SCANCODE_LEFT: dx = -1; break;
     case SDL_SCANCODE_D: case SDL_SCANCODE_RIGHT: dx = 1; break;
+    case SDL_SCANCODE_PAGEUP: page_dir = -1; break;
+    case SDL_SCANCODE_PAGEDOWN: page_dir = 1; break;
     case SDL_SCANCODE_SPACE: case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: confirm = true; break;
     default: return false;
     }
+    if (page_dir != 0) {
+        if (!patches::options_open()) return false;
+        g_keyboard = true;
+        if (patches::options_page(page_dir)) {
+            g_focus = 0;
+            g_repick = 1;
+            g_repick_tries = 0;
+        }
+        return true;
+    }
     auto v = usable();
     if (v.empty()) return false;
-    if (g_repick > 0) return true;  // page still turning
+    if (patches::options_turning() || g_repick > 0) return true;  // page still turning
     const Button* cur = g_keyboard ? find(v, g_focus) : nullptr;
     if (!cur) {
         // first key (or the highlighted button went away): highlight the top-left button
@@ -561,7 +568,7 @@ bool event(const SDL_Event& e, bool gameplay_active) {
     if (!n && dx && patches::options_open()) {
         if (patches::options_page(dx)) {
             g_focus = 0;
-            g_repick = 25;  // after the page has slid in: the first row of the new page
+            g_repick = 1;  // focus picks up immediately once options_turning() clears
             g_repick_tries = 0;
         }
         return true;
@@ -583,6 +590,7 @@ void frame(bool gameplay_active) {
     for (auto it = g_items.begin(); it != g_items.end();)
         it = it->second.frame + 2 < g_frame ? g_items.erase(it) : std::next(it);
     if (gameplay_active || !g_keyboard) return;
+    if (patches::options_turning()) return;
     if (g_repick > 0 && --g_repick > 0) return;
     auto v = usable();
     const Button* b = find(v, g_focus);

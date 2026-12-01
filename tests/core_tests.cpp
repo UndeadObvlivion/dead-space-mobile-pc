@@ -21,6 +21,7 @@
 #include "menu_widget_safety.h"
 #include "menu_window_cache.h"
 #include "movement_handoff.h"
+#include "options_paging.h"
 #include "settings.h"
 
 namespace fs = std::filesystem;
@@ -597,6 +598,66 @@ void test_menu_window_cache() {
         require(cache.capture(view) && cache.find(owner, frame), "repeated store entries can acquire native snapshots");
         cache.retire(owner.address);
         require(!cache.find(owner, frame), "every repeated exit retires the previous instance");
+    }
+
+    // window_content_view must preserve already-aligned native draw rects without
+    // adding a second widescreen margin, while applying horizontal and valid vertical scroll.
+    {
+        WindowView aligned{bench, 10, {88.5f, 52.0f, 392.0f, 200.0f}, -392, -45, 0x70000, 0x80000};
+        float ox = 0, oy = 0, rect[4] = {};
+        menu_nav::window_content_view(aligned, ox, oy, rect);
+        require(rect[0] == 88.5f && rect[1] == 52.0f && rect[2] == 392.0f && rect[3] == 200.0f,
+                "aligned ScrollingWindow clip rect must not be shifted a second time");
+        require(ox == 88.5f - 392.0f && oy == 52.0f - 45.0f,
+                "content origin combines aligned rect origin with active scroll offsets");
+
+        WindowView horiz_only = aligned;
+        horiz_only.scroll_y = std::numeric_limits<int32_t>::min();
+        menu_nav::window_content_view(horiz_only, ox, oy, rect);
+        require(oy == 52.0f, "horizontal-only sentinel scroll_y must be treated as zero");
+    }
+
+    // Options page snap math: crisp convergence at 60 FPS and 25 FPS, plus rapid retargeting.
+    {
+        constexpr int kHalf = -392;
+        float pos = 0.0f;
+        int frames60 = 0;
+        bool done = false;
+        while (!done && frames60 < 20) {
+            auto s = patches::advance_options_snap(pos, kHalf, 1.0f / 60.0f);
+            require(s.pos < pos && s.pos >= float(kHalf), "snap advances monotonically toward target without overshoot");
+            pos = s.pos;
+            done = s.done;
+            ++frames60;
+        }
+        require(done && pos == float(kHalf) && frames60 >= 4 && frames60 <= 12,
+                "60 FPS options page snap finishes smoothly in ~4-12 frames");
+
+        pos = float(kHalf);
+        int frames25 = 0;
+        done = false;
+        while (!done && frames25 < 10) {
+            auto s = patches::advance_options_snap(pos, 0, 1.0f / 25.0f);
+            pos = s.pos;
+            done = s.done;
+            ++frames25;
+        }
+        require(done && pos == 0.0f && frames25 <= 6, "25 FPS options page snap finishes promptly");
+
+        // Rapid multi-page retargeting while mid-slide.
+        auto t1 = patches::compute_options_turn(0, 0, false, kHalf, 6, +1);
+        require(t1.valid && t1.target_page == 2 && t1.target_scroll == kHalf && t1.mode == 1u,
+                "page 1 -> 2 starts next turn");
+        auto t2 = patches::compute_options_turn(-120, t1.target_scroll, true, kHalf, 6, +1);
+        require(t2.valid && t2.target_page == 3 && t2.target_scroll == 2 * kHalf && t2.mode == 1u,
+                "mid-slide next turn retargets from page 2 to page 3");
+        auto trev = patches::compute_options_turn(-120, t1.target_scroll, true, kHalf, 6, -1);
+        require(trev.valid && trev.target_page == 1 && trev.target_scroll == 0 && trev.mode == 2u,
+                "mid-slide prev turn cleanly reverses back to page 1");
+        require(!patches::compute_options_turn(0, 0, false, kHalf, 6, -1).valid,
+                "cannot turn left past page 1");
+        require(!patches::compute_options_turn(5 * kHalf, 5 * kHalf, false, kHalf, 6, +1).valid,
+                "cannot turn right past page 6");
     }
 }
 

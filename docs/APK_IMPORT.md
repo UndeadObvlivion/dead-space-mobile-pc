@@ -19,6 +19,7 @@ Import candidates, in preference order:
 1. `assets/guest_libs/libDeadSpace.so` (legacy converted ETC2 layout policy).
 2. `lib/armeabi/libDeadSpace.so` (original ATC layout policy).
 3. `lib/armeabi-v7a/libDeadSpace.so` (same original policy).
+4. `assets/game/libDeadSpace32.so` (Reanimated nested layout: normalizes `assets/game/assets/` to `assets/` with ATC layout policy; excludes Android splash/ARM64 host entries).
 
 The importer verifies ELF32 little-endian ARM shared-library header fields and
 logs the selected library's SHA-256. Known core hashes get distinct profile names;
@@ -27,12 +28,19 @@ unknown ARM32 cores retain the older generic import behavior with an explicit
 not signature, authenticity, malware or license validation. Filenames, Android
 version numbers, signing-resource changes and whole-APK hashes do not gate import.
 
-**Reanimated-style `assets/game/libDeadSpace32.so` is recognized and refused before
-destination/staging creation**, with a clear unsupported nested-layout/HD message.
-Its ARM64 Android host is not a PC library or evidence of a rebuilt ARM64 game
-core. No nested assets, HD textures or Android runtime are partially installed.
-Base-layout and optional HD support are separate future tasks; there is no dead HD
-toggle. No third-party custom HD implementation has been copied.
+When an APK also contains Reanimated-style HD KTX1 textures under
+`assets/texture_hd/<16-hex>.ktx`, the importer stages them into
+`<game-dir>/texture_hd/` (bounded independently up to 1 GiB) and records
+`hd_ktx_count`/`hd_ktx_bytes` in `IMPORT_INFO.txt`. At runtime, textures are
+matched by 64-bit FNV-1a raw upload hash (dimensions, GL format, and packed
+level-0 upload bytes), decoded on demand via the port's ETC1/ETC2/ATC decoders,
+clamped to the host GPU's `GL_MAX_TEXTURE_SIZE`, and freed from CPU RAM after
+upload. Custom PNG packs in `mods/textures/` take precedence over HD KTX packs,
+and both respect **Options > Graphics > Texture Packs**.
+
+ARM64-only APKs without a supported ARM32 `libDeadSpace*.so` core are still
+refused before destination creation, as Android ARM64 hosts (`libdsr.so`) are
+not PC game libraries.
 
 ## Texture format notes
 

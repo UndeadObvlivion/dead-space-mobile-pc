@@ -356,7 +356,7 @@ int main(int argc, char** argv) {
         LOGI("importing game data from %s ...", logging::display_path(apk_path).c_str());
         if (!apk::import(apk_path, gamedata)) {
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dead Space",
-                                     "Could not import the APK. Existing game data was not overwritten.\nUse a fresh --game-dir for another APK. Reanimated/HD import is deferred.\nSee deadspace.log.", nullptr);
+                                     "Could not import the APK. Existing game data was not overwritten.\nUse a fresh --game-dir for another APK.\nSee deadspace.log.", nullptr);
             return 1;
         }
     }
@@ -400,7 +400,8 @@ int main(int argc, char** argv) {
     }
     save_io::set_profile_root(save_io::utf8_path(data));
     settings::load(data + "/port_settings.ini");
-    texpack::init(base, settings::get_int("texture_packs", 1) != 0, dump_png || settings::get_int("texture_dump", 0) != 0);
+    const std::string hd_tex_dir = save_io::path_utf8(save_io::utf8_path(assets).parent_path() / "texture_hd");
+    texpack::init(base, settings::get_int("texture_packs", 1) != 0, dump_png || settings::get_int("texture_dump", 0) != 0, hd_tex_dir);
     if (msaa_arg >= 0) settings::set_int("msaa", msaa_arg);
     LOGI("assets: %s", logging::display_path(assets).c_str());
     if (!game_dir.empty())

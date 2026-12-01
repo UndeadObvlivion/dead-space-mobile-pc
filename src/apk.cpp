@@ -23,6 +23,7 @@
 #include <sys/syscall.h>
 #endif
 
+#include "ktx_texture.h"
 #include "log.h"
 #include "log_path.h"
 #include "sha256.h"
@@ -33,6 +34,7 @@ namespace {
 
 constexpr uint64_t max_member = 128ull * 1024 * 1024;
 constexpr uint64_t max_assets = 1024ull * 1024 * 1024;
+constexpr uint64_t max_hd_assets = 1024ull * 1024 * 1024;
 constexpr uint64_t max_directory = 32ull * 1024 * 1024;
 
 struct Entry {
@@ -373,59 +375,103 @@ bool import(const std::string& apk_path, const std::string& destination, ImportF
         archive.file.open(path(apk_path), std::ios::binary);
         require(bool(archive.file), "cannot open APK: " + clean(apk_path));
         list_entries(archive);
-        for (const auto& e : archive.entries)
-            if (e.name == "assets/game/libDeadSpace32.so")
-                throw ImportError("Reanimated-style nested ARM32/HD package detected. This release does not import Reanimated/HD yet; "
-                                  "use an original-layout 32-bit APK. No files extracted; destination unchanged.");
+
+        struct CoreCandidate {
+            const char* library_path;
+            const char* asset_prefix;
+            bool atc;
+            const char* layout;
+        };
+        constexpr CoreCandidate kCandidates[] = {
+            {"assets/guest_libs/libDeadSpace.so", "assets/", false, "legacy-guest-libs"},
+            {"lib/armeabi/libDeadSpace.so", "assets/", true, "original-armeabi"},
+            {"lib/armeabi-v7a/libDeadSpace.so", "assets/", true, "original-armeabi-v7a"},
+            {"assets/game/libDeadSpace32.so", "assets/game/assets/", true, "reanimated-nested"},
+        };
 
         const Entry* selected = nullptr;
+        const CoreCandidate* chosen = nullptr;
         std::vector<uint8_t> library;
-        for (const char* candidate : {"assets/guest_libs/libDeadSpace.so", "lib/armeabi/libDeadSpace.so", "lib/armeabi-v7a/libDeadSpace.so"}) {
-            auto found = std::find_if(archive.entries.begin(), archive.entries.end(), [&](const Entry& e) { return e.name == candidate; });
+        for (const auto& candidate : kCandidates) {
+            auto found = std::find_if(archive.entries.begin(), archive.entries.end(),
+                                      [&](const Entry& e) { return e.name == candidate.library_path; });
             if (found == archive.entries.end()) continue;
             auto data = extract(archive, *found);
             if (!arm32(data)) {
-                LOGW("[apk-import] candidate is not an ELF32 little-endian ARM shared library: %s", candidate);
+                LOGW("[apk-import] candidate is not an ELF32 little-endian ARM shared library: %s", candidate.library_path);
                 continue;
             }
             selected = &*found;
+            chosen = &candidate;
             library = std::move(data);
             break;
         }
-        if (!selected) {
+        if (!selected || !chosen) {
             bool arm64 = std::any_of(archive.entries.begin(), archive.entries.end(),
                                      [](const Entry& e) { return e.name.starts_with("lib/arm64-v8a/"); });
             throw ImportError(arm64 ? "ARM64 library entries found, but no supported ARM32 libDeadSpace.so game core. "
                                       "Android ARM64 runtimes are not PC game libraries."
                                     : "no supported ELF32 ARM libDeadSpace.so found in this APK");
         }
-        const bool atc = selected->name.starts_with("lib/");
+        const bool atc = chosen->atc;
+        const std::string asset_prefix = chosen->asset_prefix;
         const std::string hash = sha256::digest(library);
         std::string profile = "unrecognized-arm32";
         if (hash == "2fc87e9a5afa1028d91a9770d23ffd04b45fb5dbc8d3800ed6b31e34223a490b") profile = "baseline-arm32";
         else if (hash == "11d718cdf87ed319cd4214dc26284cab422756561683bfb777b61b5a2c1d3b11") profile = "cpu-detection-variant-arm32";
-        LOGI("[apk-import] core=%s bytes=%zu sha256=%s profile=%s", selected->name.c_str(), library.size(), hash.c_str(), profile.c_str());
+        LOGI("[apk-import] core=%s layout=%s bytes=%zu sha256=%s profile=%s",
+             selected->name.c_str(), chosen->layout, library.size(), hash.c_str(), profile.c_str());
         LOGI("[apk-import] texture-mode=%s (layout policy, not an APK filename or vendor-authenticity claim)", atc ? "ATC" : "legacy converted ETC2");
         if (profile == "unrecognized-arm32")
             LOGW("[apk-import] unknown game-core hash; generic ARM32 import only, runtime/hook compatibility is UNVERIFIED");
         if (profile == "cpu-detection-variant-arm32")
             LOGW("[apk-import] recognized CPU-detection variant; existing layout, independent user runtime/audio confirmation still required");
 
-        std::vector<const Entry*> assets;
-        uint64_t bytes = 0;
+        struct StagedAsset {
+            const Entry* entry = nullptr;
+            std::string dest_rel;
+        };
+        std::vector<StagedAsset> assets;
+        std::vector<StagedAsset> hd_assets;
+        uint64_t bytes = 0, hd_bytes = 0;
         bool published = false;
         size_t skipped = 0;
+        constexpr std::string_view kHdPrefix = "assets/texture_hd/";
         for (const auto& e : archive.entries) {
-            if (!e.name.starts_with("assets/") || e.name.back() == '/' || e.name.starts_with("assets/guest_libs/")) continue;
-            auto lower = folded(e.name);
-            if (lower == "assets/var" || lower == "assets/userdata" || lower.starts_with("assets/var/") || lower.starts_with("assets/userdata/")) {
-                ++skipped;
-                continue;
+            if (e.name.back() == '/') continue;
+            if (e.name.starts_with(asset_prefix)) {
+                const std::string rel = e.name.substr(asset_prefix.size());
+                if (rel.empty()) continue;
+                if (asset_prefix == "assets/" && rel.starts_with("guest_libs/")) continue;
+                if (asset_prefix == "assets/" && rel.starts_with("texture_hd/")) {
+                    // Handled below as optional HD KTX pack rather than stock assets.
+                } else {
+                    const std::string lower = folded(rel);
+                    if (lower == "var" || lower == "userdata" || lower.starts_with("var/") || lower.starts_with("userdata/")) {
+                        ++skipped;
+                        continue;
+                    }
+                    require(e.usize <= max_member && bytes <= max_assets - e.usize, "asset collection exceeds bounded import limits");
+                    bytes += e.usize;
+                    assets.push_back({&e, "assets/" + rel});
+                    published |= rel.starts_with("published/");
+                    continue;
+                }
             }
-            require(e.usize <= max_member && bytes <= max_assets - e.usize, "asset collection exceeds bounded import limits");
-            bytes += e.usize;
-            assets.push_back(&e);
-            published |= e.name.starts_with("assets/published/");
+            if (e.name.starts_with(kHdPrefix)) {
+                const std::string fname = e.name.substr(kHdPrefix.size());
+                if (fname.empty() || fname.find('/') != std::string::npos) continue;
+                const std::string lower_fn = folded(fname);
+                if (lower_fn.size() == 20 && lower_fn.ends_with(".ktx")) {
+                    uint64_t parsed = 0;
+                    if (ktx::parse_hex16(lower_fn.substr(0, 16), parsed)) {
+                        require(e.usize <= max_member && hd_bytes <= max_hd_assets - e.usize,
+                                "HD texture pack exceeds bounded import limits");
+                        hd_bytes += e.usize;
+                        hd_assets.push_back({&e, "texture_hd/" + lower_fn});
+                    }
+                }
+            }
         }
         require(published, "APK has no published game asset tree");
         if (skipped) LOGW("[apk-import] excluded %zu packaged profile/save files; no userdata imported", skipped);
@@ -443,17 +489,23 @@ bool import(const std::string& apk_path, const std::string& destination, ImportF
         fs::create_directories(dest.parent_path());
         Stage stage;
         stage.root = new_stage(dest.parent_path());
-        for (const Entry* e : assets) write_new(stage.root / path(e->name), extract(archive, *e), faults);
+        for (const auto& item : assets) write_new(stage.root / path(item.dest_rel), extract(archive, *item.entry), faults);
+        for (const auto& item : hd_assets) write_new(stage.root / path(item.dest_rel), extract(archive, *item.entry), faults);
         write_new(stage.root / "libDeadSpace.so", library, faults);
         if (atc) write_new(stage.root / "atc_textures", "Original-layout ATC textures; selected by APK import profile.\n", faults);
         std::string info = "format=1\napk_filename=" + clean(text(path(apk_path).filename())) + "\nlibrary_member=" + selected->name +
-                           "\nlibrary_sha256=" + hash + "\ncore_profile=" + profile + "\ntexture_mode=" + (atc ? "ATC" : "ETC2") +
-                           "\nasset_count=" + std::to_string(assets.size()) + "\nasset_bytes=" + std::to_string(bytes) + "\n";
+                           "\nlayout=" + chosen->layout + "\nlibrary_sha256=" + hash + "\ncore_profile=" + profile +
+                           "\ntexture_mode=" + (atc ? "ATC" : "ETC2") + "\nasset_count=" + std::to_string(assets.size()) +
+                           "\nasset_bytes=" + std::to_string(bytes) + "\nhd_ktx_count=" + std::to_string(hd_assets.size()) +
+                           "\nhd_ktx_bytes=" + std::to_string(hd_bytes) + "\n";
         write_new(stage.root / "IMPORT_INFO.txt", info, faults);
         if (fs::exists(dest)) {
             require(plain(dest) && fs::is_directory(dest), "existing destination is not a plain game-data directory");
-            bool same = fs::exists(dest / "atc_textures") == atc && same_file(stage.root / "libDeadSpace.so", dest / "libDeadSpace.so") &&
-                        same_tree(stage.root / "assets", dest / "assets");
+            bool same = fs::exists(dest / "atc_textures") == atc &&
+                        same_file(stage.root / "libDeadSpace.so", dest / "libDeadSpace.so") &&
+                        same_tree(stage.root / "assets", dest / "assets") &&
+                        fs::exists(dest / "texture_hd") == !hd_assets.empty() &&
+                        (hd_assets.empty() || same_tree(stage.root / "texture_hd", dest / "texture_hd"));
             require(same, "destination already exists with different or incomplete data; nothing overwritten. Choose a fresh --game-dir "
                           "(or launch existing data without --apk): " + clean(text(dest)));
             LOGI("[apk-import] REUSED identical existing game data path=%s; files/metadata/userdata left unchanged", logging::display_path(dest).c_str());
@@ -463,8 +515,14 @@ bool import(const std::string& apk_path, const std::string& destination, ImportF
         require(plain(dest), "unsafe/reparse game-data destination before publication: " + logging::display_path(dest));
         publish(stage.root, dest);
         stage.root.clear();
-        LOGI("[apk-import] COMMITTED %zu assets (%llu bytes) path=%s; game not started by importer", assets.size(),
-             (unsigned long long)bytes, logging::display_path(dest).c_str());
+        if (!hd_assets.empty()) {
+            LOGI("[apk-import] COMMITTED %zu assets (%llu bytes) + %zu HD KTX textures (%llu bytes) path=%s; game not started by importer",
+                 assets.size(), (unsigned long long)bytes, hd_assets.size(), (unsigned long long)hd_bytes,
+                 logging::display_path(dest).c_str());
+        } else {
+            LOGI("[apk-import] COMMITTED %zu assets (%llu bytes) path=%s; game not started by importer", assets.size(),
+                 (unsigned long long)bytes, logging::display_path(dest).c_str());
+        }
         return true;
     } catch (const std::exception& error) {
         LOGE("[apk-import] FAILED: %s", error.what());

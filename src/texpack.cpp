@@ -4,13 +4,16 @@
 #include <zlib.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <map>
 #include <unordered_map>
+#include <unordered_set>
 
+#include "ktx_texture.h"
 #include "log.h"
 #include "log_path.h"
 
@@ -23,9 +26,13 @@ namespace {
 bool g_enabled = false, g_dump = false;
 std::string g_dump_dir;
 std::map<std::string, std::string> g_files;        // "hhhhhhhh", "hhhhhhhh_n", ... -> path
+std::unordered_map<u64, std::string> g_hd_ktx;     // 64-bit FNV-1a raw upload hash -> .ktx path
+std::unordered_set<u64> g_hd_failed;               // hashes whose .ktx failed to read/parse
 std::unordered_map<unsigned, u32> g_hash_of;       // GL texture -> hash of what the game uploaded
 std::unordered_map<u32, Image> g_colour;           // loaded replacement colour images
 std::unordered_map<u32, char> g_dumped;
+
+constexpr size_t kMaxKtxFileBytes = 128u * 1024u * 1024u;
 
 const char* kReadme =
     "TEXTURE PACKS\r\n"
@@ -180,7 +187,7 @@ bool save_png(const std::string& path, const u8* rgba, int w, int h) {
     return true;
 }
 
-void init(const std::string& base, bool packs_enabled, bool dump) {
+void init(const std::string& base, bool packs_enabled, bool dump, const std::string& extra_hd_dir) {
     g_enabled = packs_enabled;
     const std::string root = base + "mods/textures";
     std::error_code ec;
@@ -197,7 +204,21 @@ void init(const std::string& base, bool packs_enabled, bool dump) {
             }
     }
     g_files.clear();
+    g_hd_ktx.clear();
+    g_hd_failed.clear();
+    g_colour.clear();
+    g_hash_of.clear();
+    g_dumped.clear();
     if (g_enabled) {
+        if (!extra_hd_dir.empty() && fs::is_directory(host_file::path(extra_hd_dir), ec)) {
+            for (auto& e : fs::directory_iterator(host_file::path(extra_hd_dir), ec)) {
+                if (!e.is_regular_file()) continue;
+                std::string ext = host_file::utf8(e.path().extension()), stem = host_file::utf8(e.path().stem());
+                for (char& ch : ext) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+                u64 h64 = 0;
+                if (ext == ".ktx" && ktx::parse_hex16(stem, h64)) g_hd_ktx[h64] = host_file::utf8(e.path());
+            }
+        }
         std::vector<fs::path> packs;
         for (auto& e : fs::directory_iterator(host_file::path(root), ec))
             if (e.is_directory() && host_file::utf8(e.path().filename()).rfind("_", 0) != 0) packs.push_back(e.path());
@@ -208,14 +229,84 @@ void init(const std::string& base, bool packs_enabled, bool dump) {
                 std::string ext = host_file::utf8(e.path().extension()), stem = host_file::utf8(e.path().stem());
                 for (char& ch : ext) ch = char(std::tolower(static_cast<unsigned char>(ch)));
                 for (char& ch : stem) ch = char(std::tolower(static_cast<unsigned char>(ch)));
-                if (ext == ".png" && stem.size() >= 8) g_files[stem] = host_file::utf8(e.path());
+                u64 h64 = 0;
+                if (ext == ".png" && stem.size() >= 8) {
+                    g_files[stem] = host_file::utf8(e.path());
+                } else if (ext == ".ktx" && ktx::parse_hex16(stem, h64)) {
+                    g_hd_ktx[h64] = host_file::utf8(e.path());
+                }
             }
     }
-    LOGI("texture packs: %s, %zu files in %s%s", g_enabled ? "on" : "off", g_files.size(), logging::display_path(root).c_str(), g_dump ? " (dumping the game's textures to _dump)" : "");
+    if (g_hd_ktx.empty()) {
+        LOGI("texture packs: %s, %zu files in %s%s", g_enabled ? "on" : "off", g_files.size(), logging::display_path(root).c_str(),
+             g_dump ? " (dumping the game's textures to _dump)" : "");
+    } else {
+        LOGI("texture packs: %s, %zu PNG files in %s + %zu HD KTX textures%s", g_enabled ? "on" : "off", g_files.size(),
+             logging::display_path(root).c_str(), g_hd_ktx.size(), g_dump ? " (dumping the game's textures to _dump)" : "");
+    }
 }
 
 bool packs_enabled() { return g_enabled; }
-int pack_files() { return int(g_files.size()); }
+int pack_files() { return int(g_files.size() + g_hd_ktx.size()); }
+int hd_ktx_files() { return int(g_hd_ktx.size()); }
+
+bool has_hd_ktx(u64 raw_hash64) {
+    return g_enabled && raw_hash64 != 0 && !g_hd_failed.count(raw_hash64) && g_hd_ktx.count(raw_hash64) != 0;
+}
+
+bool load_hd_ktx(u64 raw_hash64, int max_gl_dim, std::vector<Image>& mips_out) {
+    mips_out.clear();
+    if (!g_enabled || raw_hash64 == 0 || g_hd_failed.count(raw_hash64)) return false;
+    auto it = g_hd_ktx.find(raw_hash64);
+    if (it == g_hd_ktx.end()) return false;
+    std::FILE* f = host_file::open(it->second, "rb");
+    if (!f) {
+        g_hd_failed.insert(raw_hash64);
+        LOGW("texture pack: could not open HD KTX %s (falling back to stock)", logging::display_path(it->second).c_str());
+        return false;
+    }
+    std::vector<u8> bytes;
+    u8 buf[65536];
+    bool too_big = false;
+    for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) {
+        if (bytes.size() + n > kMaxKtxFileBytes) {
+            too_big = true;
+            break;
+        }
+        bytes.insert(bytes.end(), buf, buf + n);
+    }
+    const bool read_err = std::ferror(f) != 0;
+    std::fclose(f);
+    ktx::KtxFile kf;
+    if (too_big || read_err || !ktx::parse_ktx1(bytes.data(), bytes.size(), kf)) {
+        g_hd_failed.insert(raw_hash64);
+        LOGW("texture pack: invalid HD KTX %s (falling back to stock)", logging::display_path(it->second).c_str());
+        return false;
+    }
+    const int limit = max_gl_dim > 0 ? max_gl_dim : int(ktx::kMaxDimension);
+    size_t start = kf.mips.size() - 1;
+    for (size_t i = 0; i < kf.mips.size(); ++i) {
+        if (kf.mips[i].w <= limit && kf.mips[i].h <= limit) {
+            start = i;
+            break;
+        }
+    }
+    mips_out.reserve(kf.mips.size() - start);
+    for (size_t i = start; i < kf.mips.size(); ++i) {
+        Image img;
+        img.w = kf.mips[i].w;
+        img.h = kf.mips[i].h;
+        if (!ktx::decode_level(bytes.data(), kf, i, img.px)) {
+            mips_out.clear();
+            g_hd_failed.insert(raw_hash64);
+            LOGW("texture pack: failed to decode HD KTX %s level %zu (falling back to stock)",
+                 logging::display_path(it->second).c_str(), i);
+            return false;
+        }
+        mips_out.push_back(std::move(img));
+    }
+    return !mips_out.empty();
+}
 
 const Image* on_upload(unsigned tex, const u8* rgba, int w, int h) {
     if (w < 1 || h < 1) return nullptr;

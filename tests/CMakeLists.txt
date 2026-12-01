@@ -182,6 +182,12 @@ endif()
 add_test(NAME host_paths COMMAND host_path_tests)
 set_tests_properties(host_paths PROPERTIES TIMEOUT 60)
 
+add_executable(ktx_texture_tests ktx_texture_tests.cpp ../src/texpack.cpp ../src/log.cpp)
+target_include_directories(ktx_texture_tests PRIVATE ../src)
+target_link_libraries(ktx_texture_tests PRIVATE ZLIB::ZLIB Threads::Threads)
+add_test(NAME ktx_texture COMMAND ktx_texture_tests)
+set_tests_properties(ktx_texture PROPERTIES TIMEOUT 60)
+
 if (DEADSPACE_BUILD_APP)
     add_executable(jit_execution_tests jit_execution_tests.cpp ../src/cpu.cpp ../src/memory.cpp ../src/log.cpp)
     target_include_directories(jit_execution_tests PRIVATE ../src)

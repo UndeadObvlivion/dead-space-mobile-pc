@@ -42,7 +42,7 @@ class PrepareTests(unittest.TestCase):
             root = Path(name)
             apk = root / "fixture.apk"
             with zipfile.ZipFile(apk, "w") as z:
-                z.writestr("assets/game/libDeadSpace32.so", arm_header())
+                z.writestr("lib/arm64-v8a/libdsr.so", arm_header().replace(b"ELF\x01", b"ELF\x02"))
                 z.writestr("assets/published/sample", "synthetic")
             with self.assertRaises(ValueError):
                 prepare.prepare(Path(PROBE), apk, root / "case")

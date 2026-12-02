@@ -34,7 +34,11 @@ bool init() {
         std::fprintf(stderr, "%s\n", page.message.c_str());
         return false;
     }
-    void* p = mmap(nullptr, 1ull << 32, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    int flags = MAP_PRIVATE | MAP_ANONYMOUS;
+#ifdef MAP_NORESERVE
+    flags |= MAP_NORESERVE;
+#endif
+    void* p = mmap(nullptr, 1ull << 32, PROT_NONE, flags, -1, 0);
     g_base = p == MAP_FAILED ? nullptr : static_cast<u8*>(p);
 #endif
     if (!g_base) {
@@ -92,8 +96,16 @@ static void decommit(u32 addr, u32 size) {
         start, end,
         [](std::uint64_t sub_addr, std::uint64_t len) { std::memset(g_base + sub_addr, 0, size_t(len)); },
         [](std::uint64_t base, std::uint64_t len) {
+#ifdef __APPLE__
+            // macOS MADV_DONTNEED does not guarantee zero-fill on reuse; remap PROT_NONE cleanly.
+            if (mmap(g_base + base, size_t(len), PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED) {
+                madvise(g_base + base, size_t(len), MADV_FREE);
+                mprotect(g_base + base, size_t(len), PROT_NONE);
+            }
+#else
             madvise(g_base + base, size_t(len), MADV_DONTNEED);
             mprotect(g_base + base, size_t(len), PROT_NONE);
+#endif
         });
 #endif
 }

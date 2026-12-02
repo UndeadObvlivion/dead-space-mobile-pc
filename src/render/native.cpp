@@ -3181,6 +3181,10 @@ void post_before_draw() {
 
 // ---------------------------------------------------------------- public API
 bool init() {
+#ifdef __APPLE__
+    LOGI("native renderer: disabled on macOS playtest build (OpenGL 2.1 Legacy mode only)");
+    return false;
+#endif
     bool ok = true;
     ok &= load(p_glCreateShader, "glCreateShader");
     ok &= load(p_glShaderSource, "glShaderSource");

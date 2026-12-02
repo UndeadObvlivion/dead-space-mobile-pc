@@ -27,6 +27,12 @@ def synthetic_elf(machine, *, elf_class=2, elf_data=1, e_type=3):
     return bytes(buf)
 
 
+def synthetic_macho(cputype=0x0100000C, filetype=2, magic=0xFEEDFACF):
+    buf = bytearray(32)
+    struct.pack_into("<IIII", buf, 0, magic, cputype, 0, filetype)
+    return bytes(buf)
+
+
 class ReleaseTests(unittest.TestCase):
     tag = "v1.1-rc1"
     commit = "1" * 40
@@ -48,6 +54,8 @@ class ReleaseTests(unittest.TestCase):
             (self.stage / binary).write_bytes(synthetic_elf(62))
         elif platform == "linux-aarch64":
             (self.stage / binary).write_bytes(synthetic_elf(183))
+        elif platform == "macos-arm64":
+            (self.stage / binary).write_bytes(synthetic_macho(0x0100000C, 2))
         else:
             (self.stage / binary).write_text("synthetic port/notices", encoding="utf-8")
         (self.stage / binary).chmod(0o755)
@@ -108,6 +116,31 @@ class ReleaseTests(unittest.TestCase):
         self.checksums()
         with self.assertRaises(ValueError):
             release.verify_stage(self.stage, "linux-aarch64", self.commit, self.tag)
+
+    def test_macos_arm64_round_trip_dylibs_and_wrong_macho_rejected(self):
+        self.populate("macos-arm64")
+        (self.stage / "lib").mkdir()
+        (self.stage / "lib/libSDL2-2.0.0.dylib").write_bytes(synthetic_macho(0x0100000C, 6))
+        (self.stage / "docs").mkdir()
+        (self.stage / "docs/MACOS_PLAYTEST.md").write_text("synthetic macOS playtest guide", encoding="utf-8")
+        self.checksums()
+        archive = release.package(self.stage, self.root / "out", "macos-arm64", self.commit, self.tag)
+        release.verify_archive(archive, "macos-arm64", self.commit, self.tag)
+        with zipfile.ZipFile(archive) as z:
+            self.assertIn(archive.stem + "/deadspace", z.namelist())
+            self.assertIn(archive.stem + "/lib/libSDL2-2.0.0.dylib", z.namelist())
+            self.assertIn(archive.stem + "/docs/MACOS_PLAYTEST.md", z.namelist())
+        # x86_64 dylib inside macos-arm64 stage must be rejected.
+        (self.stage / "lib/libSDL2-2.0.0.dylib").write_bytes(synthetic_macho(0x01000007, 6))
+        self.checksums()
+        with self.assertRaises(ValueError):
+            release.verify_stage(self.stage, "macos-arm64", self.commit, self.tag)
+        # Non-dylib file inside lib/ must be rejected.
+        (self.stage / "lib/libSDL2-2.0.0.dylib").write_bytes(synthetic_macho(0x0100000C, 6))
+        (self.stage / "lib/extra.txt").write_text("not allowed", encoding="utf-8")
+        self.checksums()
+        with self.assertRaises(ValueError):
+            release.verify_stage(self.stage, "macos-arm64", self.commit, self.tag)
 
     def test_rendering_guides_round_trip_without_allowing_other_docs(self):
         self.populate()

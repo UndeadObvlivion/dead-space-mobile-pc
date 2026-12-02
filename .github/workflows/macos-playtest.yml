@@ -1,0 +1,70 @@
+name: macOS ARM64 playtest build (experimental)
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-playtest-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-macos:
+    name: Build and test (macos-arm64 / experimental Legacy playtest)
+    runs-on: macos-15
+    timeout-minutes: 45
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Private-data policy before building
+        run: python3 tools/check_assets.py --tracked
+      - name: Install macOS build dependencies
+        run: brew install cmake ninja sdl2 boost
+      - name: Confirm native Apple Silicon environment
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "arm64"
+          sw_vers
+          getconf PAGESIZE
+          clang++ --version
+          git submodule status --recursive
+      - name: Configure, build, test, bundle dylibs and stage macOS arm64
+        run: |
+          set -euo pipefail
+          BREW_PREFIX="$(brew --prefix)"
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_PREFIX_PATH="$BREW_PREFIX" \
+            -DDEADSPACE_BUILD_APP=ON \
+            -DBUILD_TESTING=ON
+          cmake --build build --parallel 2
+          ctest --test-dir build --output-on-failure
+          strip -x build/deadspace
+          file build/deadspace
+          python3 tools/bundle_macos_dylibs.py --binary build/deadspace --lib-dir build/macos-libs --license-dir build/macos-licenses
+          otool -L build/deadspace
+          python3 tools/stage_build.py --platform macos-arm64 --build-dir build --macos-lib-dir build/macos-libs --macos-license-dir build/macos-licenses --output release/staging
+          ./release/staging/deadspace --help
+          python3 tools/check_assets.py --package release/staging
+      - name: Upload only the checked staging directory
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: deadspace-macos-arm64-${{ github.sha }}
+          path: release/staging/
+          if-no-files-found: error
+          retention-days: 14

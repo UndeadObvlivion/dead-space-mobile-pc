@@ -58,8 +58,8 @@ last visible row; a bar on the right shows scroll position):
 - **Graphics**: **Anti-Aliasing** (MSAA Off/2x/4x/8x), **Renderer** (Legacy / Native), Native
   renderer options (**Texture Filtering**, **Bloom**, **Sharpening**, **Ambient Occlusion**,
   **Dynamic Lights**, **Specular Highlights**, **Shadows**, **Light Shadows**, **Light Contrast**,
-  **Vignette** — see [RENDERING.md](RENDERING.md)), **Texture Packs** (No/Yes, enables external HD
-  KTX1 texture overrides), **V-Sync** (No/Yes, on by default; caps to monitor refresh rate),
+  **Vignette** — see [RENDERING.md](RENDERING.md)), **Texture Packs (Restart)** (No/Yes, enables
+  external PNG/HD KTX1 texture overrides on next start), **V-Sync** (No/Yes, on by default; caps to monitor refresh rate),
   **Frame Rate Limit** (60 / 120 / 144 / 240 / Unlimited, default 60; rates above 60 are untested
   beyond walking speed) and **Show FPS** (No/Yes, off by default).
 - **Controls**: **Control Preset**, **Mouse Sensitivity** (10–300%), **Mouse Smoothing**,

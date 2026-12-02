@@ -83,7 +83,7 @@ const std::vector<PortRow>& port_rows() {
                                   {"SHADOWS", "Shadows", false, -1, kPageGraphics, 0},
                                   {"LIGHT_SHADOWS", "Light Shadows", false, -1, kPageGraphics, 0},
                                   {"LIGHT_CONTRAST", "Light Contrast", false, -1, kPageGraphics, 0},
-                                  {"TEXPACKS", "Texture Packs", false, -1, kPageGraphics, 0},
+                                  {"TEXPACKS", "Texture Packs (Restart)", false, -1, kPageGraphics, 0},
                                   {"VIGNETTE", "Vignette", false, -1, kPageGraphics, 0},
                                   {"VSYNC", "V-Sync", false, -1, kPageGraphics, 0},
                                   {"FPS_LIMIT", "Frame Rate Limit", false, -1, kPageGraphics, 0},

@@ -62,21 +62,20 @@ invalid object state still occurred, not automatically that this exact mechanism
 survived. Preserve its object/type/context so residual causes can be distinguished.
 An absence of cleanup logs is not exhaustive correctness proof either.
 
-## Separate friction-row follow-up
+## Friction-row `Memchr` site (`0x26153c` — verified benign, no patch needed)
 
-Static audit found a second direct caller at `0x26153c` in
-`addFrictionConstraint(...).clone.0`. It passes `(row, -1, 136)` and immediately
-discards the search result. This also looks like a fill-shaped call, but the
-apparent fill value is **0xFF, not zero**. Friction construction explicitly
-populates the arithmetic fields consumed by the current friction solve,
-including its zero CFM, so an analogous gameplay failure has not been established.
-The successful diagnostic candidate did not modify this site.
+Static audit also found a second direct caller of `EA::StdC::Memchr` at `0x26153c` in
+`addFrictionConstraint(...).clone.0`, passing `(row, -1, 136)` (byte `0xFF`) and discarding the
+result. This corresponds to Bullet 2.7x's debug poison-fill (`memset(&solverConstraint, 0xff, ...)`),
+which suffered the same `Memchr`/`Memset` typo.
 
-It is deliberately unchanged here. Follow-up should determine whether the
-remaining untouched words are read in any relevant policy/path and validate
-intended fill semantics before proposing a separate correction. Do not globally
-replace `Memchr` or blindly apply this joint-row zero-fill there. Host/vendored
-Memchr searches inspected in the audit use their results normally.
+Disassembly of `addFrictionConstraint` (`0x2614a4..0x261968`) and the solver row functions confirms
+that **32 of the 34 words** (`0x00..0x5c`, `0x64..0x80`) of `btSolverConstraint` are explicitly
+written on every path (including `m_cfm = 0.0f`, impulses, limits, and all Jacobian vectors). The
+only two unwritten words are `+0x60` (`m_unusedPadding0`, never read by any constraint row solver)
+and `+0x84` (`m_rhsPenetration`, read only by `resolveSplitPenetrationImpulseCacheFriendly` on
+contact rows where `convertContact` initializes it). No patch or follow-up is needed; converting
+this call to `memset(..., 0xff, 136)` would only fill two unused words with `NaN`.
 
 The earlier static lead/reference is retained in
 [ANDROID_ASSET_SUPPORT.md](ANDROID_ASSET_SUPPORT.md#separate-physics-lead-not-part-of-apkhd-support);

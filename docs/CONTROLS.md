@@ -131,8 +131,8 @@ Any controller SDL recognises works and can be plugged in or swapped at any time
   live across keyboard/mouse, Xbox, PS4/PS5, PS3 and presets.
 - **Menus, power-node locks, bench, store and quitting:** while any of these is open, the mouse is
   freed (moving it hides the keyboard highlight) and menu navigation keys / controller buttons drive
-  its widgets. **Quit** is appended to the main menu's bottom bar (see
-  [MAIN_MENU_QUIT.md](MAIN_MENU_QUIT.md)) and triggers the game's own exit confirmation dialog.
+  its widgets. **Quit** is appended to the main menu's bottom bar and triggers the game's own exit
+  confirmation dialog.
 - **Fog banks and light shafts:** the original engine fades these over a ~2 m distance band; the
   port smooths opacity transitions over ~1.4 s (`src/lights.cpp`, `smooth_fades`).
 - **Idle locator:** the game's automatic idle navigation line is patched out; the line only appears
@@ -161,7 +161,5 @@ away. The `F10` interaction overlay uses the same zone-based check (see
 
 ## See also
 
-- [Main-menu Quit button](MAIN_MENU_QUIT.md)
-- [One-press locator / navigation line](DIRECT_LOCATOR.md)
-- [Movement cancelled when a menu takes input](MENU_MOVEMENT_HANDOFF.md)
-- [Noninteractive cinematics and melee input](NONINTERACTIVE_CINEMATICS.md)
+- [Scripted camera/input ownership](SCRIPTED_INPUT_OWNERSHIP.md)
+- [Debug views, console and CLI](debug_menu.md)

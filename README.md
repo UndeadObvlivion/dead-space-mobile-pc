@@ -135,14 +135,10 @@ Rough order, not firm:
 - [Save/load reliability](docs/SAVE_LOAD_RELIABILITY.md), [save file format](docs/SAVE_FORMAT.md)
 - [Audio and subtitles](docs/AUDIO_SUBTITLES.md)
 - [Building from source, tests, CI and source layout](docs/DEVELOPMENT.md), [Releasing](docs/RELEASING.md)
-- Design notes for individual fixes: [Quit button](docs/MAIN_MENU_QUIT.md),
-  [navigation line](docs/DIRECT_LOCATOR.md), [menu movement handoff](docs/MENU_MOVEMENT_HANDOFF.md),
-  [cinematic input](docs/NONINTERACTIVE_CINEMATICS.md), [death menu input](docs/DEATH_MENU_INPUT.md),
-  [RIG credits](docs/RIG_CREDITS.md), [debug console tools](docs/DEBUG_CONSOLE_TOOLS.md),
+- Engine & hook design notes: [solver row initialization](docs/SOLVER_ROW_INITIALIZATION.md),
   [scripted input ownership](docs/SCRIPTED_INPUT_OWNERSHIP.md), [store list lifetime](docs/STORE_LIST_LIFETIME.md),
   [scene cache lifetime](docs/SCENE_CACHE_LIFETIME.md), [zero-G camera](docs/ZERO_G_CAMERA.md) and
-  [traversal](docs/ZERO_G_TRAVERSAL.md), [menu widget safety](docs/MENU_WIDGET_SAFETY.md),
-  [MSAA playtest](docs/MSAA_PLAYTEST.md), [runtime hardening playtest](docs/RUNTIME_HARDENING_PLAYTEST.md)
+  [traversal](docs/ZERO_G_TRAVERSAL.md)
 
 Pull requests are welcome. Read the [development and private-data rules](docs/DEVELOPMENT.md) first. Never attach APKs, assets, saves or dumps.
 

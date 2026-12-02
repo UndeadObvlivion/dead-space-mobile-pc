@@ -9,8 +9,8 @@ import sys
 import zipfile
 
 
-PRIVATE_DIRS = {"apk", "assets", "gamedata", "userdata"}
-PRIVATE_SUFFIXES = {".apk", ".obb", ".so", ".sb", ".sbin", ".sps", ".sph", ".m3g", ".pvr"}
+PRIVATE_DIRS = {"apk", "assets", "gamedata", "texture_hd", "userdata"}
+PRIVATE_SUFFIXES = {".apk", ".obb", ".so", ".sb", ".sbin", ".sps", ".sph", ".m3g", ".pvr", ".ktx", ".wav", ".mp3", ".raw"}
 
 
 def path_problem(name):
@@ -22,7 +22,7 @@ def path_problem(name):
         return "private game-data directory"
     if any(parts[i:i + 3] == ("mods", "textures", "_dump") for i in range(len(parts) - 2)):
         return "dumped game textures"
-    if path.suffix in PRIVATE_SUFFIXES or path.name == "libdeadspace.so":
+    if path.suffix in PRIVATE_SUFFIXES or path.name in {"libdeadspace.so", "deadspace.bin"}:
         return "game archive, library, or asset extension"
     if path.name in {"androidmanifest.xml", "classes.dex"}:
         return "Android package contents"

@@ -19,8 +19,9 @@ spec.loader.exec_module(policy)
 class AssetPolicyTests(unittest.TestCase):
     def test_private_paths(self):
         for name in ("Game.APK", "x/game.obb", "gamedata/file", "assets/file", "x/userdata/save",
+                     "texture_hd/0123456789abcdef.ktx", "hd/pack.ktx", "export.wav", "clip.mp3", "audio.raw",
                      "mods/textures/_dump/123.png", "texture.m3g", "data.sbin", "soundBase.sb",
-                     "subtitles.sb", "clip.sps", "clip.sph", "libDeadSpace.so",
+                     "subtitles.sb", "clip.sps", "clip.sph", "libDeadSpace.so", "deadspace.bin",
                      "gamedata\\file", "../outside", "C:/outside"):
             with self.subTest(name=name):
                 self.assertIsNotNone(policy.path_problem(name))

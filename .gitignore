@@ -6,10 +6,20 @@
 *.obb
 gamedata/
 assets/
+texture_hd/
 mods/textures/_dump/
 *.sbin
+*.sb
+*.sph
+*.sps
 *.m3g
 *.pvr
+*.ktx
+*.raw
+*.wav
+*.mp3
+deadspace.log
+port_settings.ini
 
 # builds, debug binaries
 /build/

@@ -369,7 +369,7 @@ class ApkImportTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows MAX_PATH limit test")
     def test_windows_short_stage_and_long_path_error(self):
-        long_rel = "assets/published/sounds/sfx/vo/insider/tide_progress_01_people_panic_02_02.sph"
+        long_rel = "assets/published/synthetic/deep/nested/path/long_asset_filename_padding_01.txt"
         with zipfile.ZipFile(self.apk, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("lib/armeabi/libDeadSpace.so", arm_header())
             archive.writestr(long_rel, b"synthetic voice line")

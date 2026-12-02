@@ -96,7 +96,7 @@ void audio_open(int rate, int channels, int buffer_frames) {
     want.freq = rate;
     want.format = AUDIO_S16SYS;
     want.channels = u8(channels);
-    want.samples = 1024;
+    want.samples = 512;
     g_audio.dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
     if (!g_audio.dev) {
         LOGE("SDL_OpenAudioDevice failed: %s", SDL_GetError());
@@ -104,9 +104,15 @@ void audio_open(int rate, int channels, int buffer_frames) {
     }
     g_audio.rate = rate;
     g_audio.channels = channels;
-    // allow ~3 game buffers of latency before write() blocks
-    g_audio.max_queued = u32(std::max(buffer_frames, 1024) * channels * 2 * 3);
-    LOGI("audio: %d Hz, %d ch, game buffer %d frames", rate, channels, buffer_frames);
+    // Keep ~1 game buffer (2048 frames = ~46 ms at 44.1 kHz, four 512-frame writes)
+    // queued ahead of SDL—or 2 SDL device periods if the driver requires larger buffers—
+    // so SFX stay snappy without underruns on slower CPUs.
+    const u32 target_frames = u32(std::clamp(buffer_frames, 1024, 2048));
+    const u32 queue_frames = std::max(target_frames, u32(have.samples) * 2u);
+    g_audio.max_queued = queue_frames * u32(channels) * 2u;
+    LOGI("audio: %d Hz, %d ch, game buffer %d frames, sdl buffer %u frames, max queue %u frames (%.1f ms)",
+         rate, channels, buffer_frames, unsigned(have.samples), queue_frames,
+         rate > 0 ? (queue_frames * 1000.0 / rate) : 0.0);
 }
 
 void audio_shutdown() {

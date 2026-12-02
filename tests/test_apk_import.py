@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import io
+import os
 import random
 import shutil
 from pathlib import Path
@@ -45,7 +46,9 @@ class ApkImportTests(unittest.TestCase):
             args.append(fault)
         result = subprocess.run(args, capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0 if success else 1, result.stdout + result.stderr)
-        self.assertFalse(list(self.root.glob(".deadspace-import-*")), "handled import leaked its own stage")
+        self.assertFalse(list(self.root.glob(".ds-*")), "handled import leaked its own stage")
+        if self.dest.parent.exists():
+            self.assertFalse(list(self.dest.parent.glob(".ds-*")), "handled import leaked its own stage")
         return result
 
     def test_supported_layouts_and_compression(self):
@@ -363,6 +366,33 @@ class ApkImportTests(unittest.TestCase):
             self.apk.write_bytes(raw)
             self.run_import(False)
             self.assertFalse(self.dest.exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows MAX_PATH limit test")
+    def test_windows_short_stage_and_long_path_error(self):
+        long_rel = "assets/published/sounds/sfx/vo/insider/tide_progress_01_people_panic_02_02.sph"
+        with zipfile.ZipFile(self.apk, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("lib/armeabi/libDeadSpace.so", arm_header())
+            archive.writestr(long_rel, b"synthetic voice line")
+
+        # Borderline path (~240 chars in gamedata): old 34-char staging exceeded 260,
+        # short 8-char .ds-xxxx staging succeeds cleanly.
+        base_len = len(str(self.root))
+        pad_ok = max(1, 152 - base_len - 1)
+        if base_len + 1 + pad_ok + 1 + len("gamedata") + 1 + len(long_rel) <= 259:
+            self.dest = self.root / ("a" * pad_ok) / "gamedata"
+            self.run_import(True)
+            self.assertEqual((self.dest / long_rel).read_bytes(), b"synthetic voice line")
+
+        # Over-limit path (>259 chars): rejected upfront with an actionable Windows message
+        # without creating the destination parent or leaking a stage directory.
+        pad_too_long = max(1, 180 - base_len - 1)
+        too_long_parent = self.root / ("b" * pad_too_long)
+        self.dest = too_long_parent / "gamedata"
+        self.assertGreater(len(str(self.dest / long_rel)), 259)
+        result = self.run_import(False)
+        self.assertIn(b"too long for Windows", result.stdout)
+        self.assertIn(b"260-character limit", result.stdout)
+        self.assertFalse(too_long_parent.exists())
 
 
 if __name__ == "__main__":

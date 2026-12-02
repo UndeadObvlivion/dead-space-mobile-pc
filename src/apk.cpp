@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -264,14 +265,37 @@ struct Stage {
 fs::path new_stage(const fs::path& parent) {
     static std::atomic<unsigned long long> sequence{0};
     for (unsigned i = 0; i < 64; i++) {
-        auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        auto p = parent / (".deadspace-import-" + std::to_string(stamp) + "-" + std::to_string(++sequence));
+        uint64_t stamp = uint64_t(std::chrono::steady_clock::now().time_since_epoch().count());
+        uint64_t seq = ++sequence;
+        uint64_t h = stamp ^ (seq * 0x9e3779b97f4a7c15ull);
+        h ^= h >> 32;
+        uint32_t tag = uint32_t((h ^ (h >> 16)) & 0xffffu);
+        char name[16];
+        std::snprintf(name, sizeof name, ".ds-%04x", tag);
+        auto p = parent / name;
         std::error_code ec;
         if (fs::create_directory(p, ec)) return p;
         require(!ec || ec == std::errc::file_exists, "cannot create import stage: " + ec.message());
     }
     throw ImportError("cannot reserve a unique import stage");
 }
+
+#ifdef _WIN32
+void check_windows_path_length(const fs::path& root, const std::string& rel) {
+    // Win32 legacy MAX_PATH (260 UTF-16 code units including NUL) caps files at
+    // 259 characters and directories at 247 characters (12 reserved for 8.3 names).
+    constexpr size_t kMaxFileChars = 259;
+    constexpr size_t kMaxDirChars = 247;
+    fs::path full = (root / path(rel)).lexically_normal();
+    const size_t file_len = full.native().size();
+    const size_t dir_len = full.parent_path().native().size();
+    if (file_len > kMaxFileChars || dir_len > kMaxDirChars) {
+        throw ImportError("game-data path is too long for Windows (260-character limit): " + clean(text(full)) +
+                          " (" + std::to_string(file_len) +
+                          " chars). Move the game folder to a shorter path (for example C:\\Games\\DeadSpace) and re-run --apk.");
+    }
+}
+#endif
 
 void write_new(const fs::path& p, std::span<const uint8_t> bytes, ImportFaults* faults) {
     fs::create_directories(p.parent_path());
@@ -512,6 +536,20 @@ bool import(const std::string& apk_path, const std::string& destination, ImportF
             if (parent == ancestor) break;
             ancestor = parent;
         }
+#ifdef _WIN32
+        {
+            const fs::path stage_sample = dest.parent_path() / ".ds-0000";
+            auto check_both = [&](const std::string& rel) {
+                check_windows_path_length(dest, rel);
+                check_windows_path_length(stage_sample, rel);
+            };
+            for (const auto& item : assets) check_both(item.dest_rel);
+            for (const auto& item : hd_assets) check_both(item.dest_rel);
+            check_both("libDeadSpace.so");
+            if (atc) check_both("atc_textures");
+            check_both("IMPORT_INFO.txt");
+        }
+#endif
         fs::create_directories(dest.parent_path());
         Stage stage;
         stage.root = new_stage(dest.parent_path());

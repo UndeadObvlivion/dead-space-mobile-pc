@@ -109,7 +109,7 @@ then private saves/logs. Use separate cases A/B/C/D rather than sharing userdata
   extracted asset count/bytes. It is local diagnostic metadata, not a trusted
   installation manifest. Source ZIP/signing/Java resources are not installed.
 - Handled failures clean only the stage owned by that invocation. Hard termination
-  can leave `.deadspace-import-*` staging data for manual inspection/removal;
+  can leave `.ds-*` staging data for manual inspection/removal;
   later imports never delete unidentified old stages. No power-loss durability
   guarantee is made for the asset tree. Original APKs and existing profiles are
   not modified. The installer no longer pre-deletes existing `gamedata` on import.

@@ -129,6 +129,28 @@ Commands are case-insensitive; spaces are accepted in place of underscores.
 `/level_MAP` uses the game's developer level select, which also moves the current save profile to that
 level; `/level` lists the maps.
 
+### Playable level IDs
+
+| Level ID | Chapter / Segment | Location |
+|---|---|---|
+| `01_gov_01` | Chapter 1 — Honorable Intentions | Government Sector 1 |
+| `01_gov_02` | Chapter 2 — Exit Wounds | Government Sector 2 |
+| `01_gov_03` | Chapter 3 — Willing Accomplice | Government Sector 3 |
+| `01_gov_04` | Mines Tram | Government Sector 4 |
+| `02_mines_01` | Chapter 4 — Identity Crisis | Mines 1 |
+| `02_mines_02` | Chapter 5 — Leaving Traces | Mines 2 |
+| `02_mines_03` | Water Tram | Mines 3 |
+| `03_water_01` | Chapter 6 — Lumbering Beast | Water Plant 1 |
+| `03_water_02` | Chapter 7 — Bounds and Leaps | Water Plant 2 |
+| `03_water_03` | Food Tram | Water Plant 3 |
+| `04_food_01` | Chapter 8 — Encroachment | Food Processing 1 |
+| `04_food_02` | Chapter 9 — Trading Up | Food Processing 2 |
+| `04_food_03` | Tube Tram | Food Processing 3 |
+| `05_tube_01` | Chapter 10 — Reversal | Crossover Tube 1 |
+| `05_tube_03` | Titan Tram | Crossover Tube 3 |
+| `06_titan_01` | Chapter 11 — Acute Psychosis | Titan Shard 1 |
+| `06_titan_reactor_01` | Chapter 12 — Yesterday's Problem | Titan Reactor (Boss) |
+
 Enemy names: `slasher`, `lurker`, `brute`, `exploder`, `pregnant`, `swarm`, `boss`.
 Count defaults to 1. Spawn placement uses a simple ground-oriented arrangement;
 it is not a faithful way to reproduce a naturally scripted zero-G encounter.

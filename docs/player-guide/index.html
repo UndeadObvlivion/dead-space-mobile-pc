@@ -587,14 +587,13 @@ footer p{margin:.5rem 0}
       <li><a href="#weapons">Weapons</a></li>
       <li><a href="#enemies">Enemies</a></li>
       <li><a href="#chapters">Chapters</a></li>
-      <li><a href="#internal-areas">Internal levels</a></li>
       <li><a href="https://github.com/dafioram/dead-space-mobile-pc/issues">Known issues</a></li>
     </ul>
   </nav>
 </header>
 
 <main id="main">
-  <p class="note"><strong>Guide in progress.</strong> Controls describe the Modern preset on the repository's current <code>main</code> branch; older releases and Classic Port bindings may differ. Chapter walkthroughs, level mappings, and prices marked TBD still need verification. See the <a href="https://github.com/dafioram/dead-space-mobile-pc/blob/main/docs/CONTROLS.md">Classic Port &amp; technical controls reference</a> and <a href="https://github.com/dafioram/dead-space-mobile-pc/releases">release notes</a> for your build.</p>
+  <p class="note"><strong>Guide in progress.</strong> Controls describe the Modern preset on the repository's current <code>main</code> branch; older releases and Classic Port bindings may differ. Chapter walkthroughs and prices marked TBD still need verification. See the <a href="https://github.com/dafioram/dead-space-mobile-pc/blob/main/docs/CONTROLS.md">Classic Port &amp; technical controls reference</a> and <a href="https://github.com/dafioram/dead-space-mobile-pc/releases">release notes</a> for your build.</p>
   <noscript><p class="note">JavaScript is disabled. All guide sections remain available; open individual cards to read them. Search and filter controls require JavaScript.</p></noscript>
   <!-- Interactive Toolbar -->
   <section class="controls-bar" aria-label="Search and filter guide" hidden>
@@ -616,7 +615,6 @@ footer p{margin:.5rem 0}
       <button type="button" class="pill" data-filter="weapon" aria-pressed="false">Weapons</button>
       <button type="button" class="pill" data-filter="enemy" aria-pressed="false">Enemies</button>
       <button type="button" class="pill" data-filter="chapter" aria-pressed="false">Chapters</button>
-      <button type="button" class="pill" data-filter="area" aria-pressed="false">Internal levels</button>
     </div>
     <p id="count" role="status" aria-live="polite"></p>
   </section>
@@ -1401,157 +1399,121 @@ footer p{margin:.5rem 0}
   <!-- 9. Chapters -->
   <section class="guide-section" id="chapters" data-section="chapter" aria-labelledby="chapters-heading">
     <h2 id="chapters-heading">Chapters</h2>
-    <p class="note">The campaign spans <strong>12 chapters</strong>. Walkthrough notes and exact internal level mappings will be added as each chapter is verified in the PC port.</p>
+    <p class="note">The campaign spans <strong>12 chapters</strong> and <strong>5 tram segments</strong> (17 playable maps total). Level IDs match the game's <code>deadspace.log</code> entries and the in-game console <code>/level_&lt;map&gt;</code> command.</p>
+
+    <div class="table-block" id="chapter-table-block">
+      <h3>Chapters &amp; Level IDs</h3>
+      <div class="table-wrap">
+        <table class="data-table" id="chapter-table">
+          <caption>All 12 campaign chapters and 5 tram segments with their location names and internal level IDs</caption>
+          <thead>
+            <tr>
+              <th scope="col" class="item-head">Chapter / Segment</th>
+              <th scope="col">Location</th>
+              <th scope="col">Level ID</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row" class="item-col">Chapter 1 · Honorable Intentions</th><td>Government Sector 1</td><td><code>01_gov_01</code></td></tr>
+            <tr><th scope="row" class="item-col">Chapter 2 · Exit Wounds</th><td>Government Sector 2</td><td><code>01_gov_02</code></td></tr>
+            <tr><th scope="row" class="item-col">Chapter 3 · Willing Accomplice</th><td>Government Sector 3</td><td><code>01_gov_03</code></td></tr>
+            <tr><th scope="row" class="item-col">Mines Tram <span class="item-sub">Tram segment</span></th><td>Government Sector 4</td><td><code>01_gov_04</code></td></tr>
+            <tr><th scope="row" class="item-col">Chapter 4 · Identity Crisis</th><td>Mines 1</td><td><code>02_mines_01</code></td></tr>
+            <tr><th scope="row" class="item-col">Chapter 5 · Leaving Traces</th><td>Mines 2</td><td><code>02_mines_02</code></td></tr>
+            <tr><th scope="row" class="item-col">Water Tram <span class="item-sub">Tram segment</span></th><td>Mines 3</td><td><code>02_mines_03</code></td></tr>
+            <tr><th scope="row" class="item-col">Chapter 6 · Lumbering Beast</th><td>Water Plant 1</td><td><code>03_water_01</code></td></tr>
+            <tr><th scope="row" class="item-col">Chapter 7 · Bounds and Leaps</th><td>Water Plant 2</td><td><code>03_water_02</code></td></tr>
+            <tr><th scope="row" class="item-col">Food Tram <span class="item-sub">Tram segment</span></th><td>Water Plant 3</td><td><code>03_water_03</code></td></tr>
+            <tr><th scope="row" class="item-col">Chapter 8 · Encroachment</th><td>Food Processing 1</td><td><code>04_food_01</code></td></tr>
+            <tr><th scope="row" class="item-col">Chapter 9 · Trading Up</th><td>Food Processing 2</td><td><code>04_food_02</code></td></tr>
+            <tr><th scope="row" class="item-col">Tube Tram <span class="item-sub">Tram segment</span></th><td>Food Processing 3</td><td><code>04_food_03</code></td></tr>
+            <tr><th scope="row" class="item-col">Chapter 10 · Reversal</th><td>Crossover Tube 1</td><td><code>05_tube_01</code></td></tr>
+            <tr><th scope="row" class="item-col">Titan Tram <span class="item-sub">Tram segment</span></th><td>Crossover Tube 3</td><td><code>05_tube_03</code></td></tr>
+            <tr><th scope="row" class="item-col">Chapter 11 · Acute Psychosis</th><td>Titan Shard 1</td><td><code>06_titan_01</code></td></tr>
+            <tr><th scope="row" class="item-col">Chapter 12 · Yesterday's Problem</th><td>Titan Reactor (Boss)</td><td><code>06_titan_reactor_01</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <h3>Chapter Notes</h3>
     <ul class="cards" id="chapter-list">
       <li class="card" data-kind="chapter">
         <details>
-          <summary><span class="title-text">Chapter 1 · Honorable Intentions</span> <span class="meta">Unmapped</span></summary>
-          <div class="body"><p>Walkthrough notes and internal level IDs coming soon.</p></div>
+          <summary><span class="title-text">Chapter 1 · Honorable Intentions</span> <span class="meta">01_gov_01</span></summary>
+          <div class="body"><p>Walkthrough notes coming soon.</p></div>
         </details>
       </li>
       <li class="card" data-kind="chapter">
         <details>
-          <summary><span class="title-text">Chapter 2 · Exit Wounds</span> <span class="meta">Unmapped</span></summary>
-          <div class="body"><p>Walkthrough notes and internal level IDs coming soon.</p></div>
+          <summary><span class="title-text">Chapter 2 · Exit Wounds</span> <span class="meta">01_gov_02</span></summary>
+          <div class="body"><p>Walkthrough notes coming soon.</p></div>
         </details>
       </li>
       <li class="card" data-kind="chapter">
         <details>
-          <summary><span class="title-text">Chapter 3 · Willing Accomplice</span> <span class="meta">Unmapped</span></summary>
+          <summary><span class="title-text">Chapter 3 · Willing Accomplice</span> <span class="meta">01_gov_03</span></summary>
           <div class="body">
             <ul class="bullets">
               <li>First chapter where the Store and Bench are available.</li>
               <li>The Ripper is obtained in this chapter.</li>
             </ul>
-            <p>Walkthrough notes and internal level IDs coming soon.</p>
+            <p>Walkthrough notes coming soon.</p>
           </div>
         </details>
       </li>
       <li class="card" data-kind="chapter">
         <details>
-          <summary><span class="title-text">Chapter 4 · Identity Crisis</span> <span class="meta">Unmapped</span></summary>
-          <div class="body"><p>Walkthrough notes and internal level IDs coming soon.</p></div>
+          <summary><span class="title-text">Chapter 4 · Identity Crisis</span> <span class="meta">02_mines_01</span></summary>
+          <div class="body"><p>Walkthrough notes coming soon.</p></div>
         </details>
       </li>
       <li class="card" data-kind="chapter">
         <details>
-          <summary><span class="title-text">Chapter 5 · Leaving Traces</span> <span class="meta">Unmapped</span></summary>
-          <div class="body"><p>Walkthrough notes and internal level IDs coming soon.</p></div>
+          <summary><span class="title-text">Chapter 5 · Leaving Traces</span> <span class="meta">02_mines_02</span></summary>
+          <div class="body"><p>Walkthrough notes coming soon.</p></div>
         </details>
       </li>
       <li class="card" data-kind="chapter">
         <details>
-          <summary><span class="title-text">Chapter 6 · Lumbering Beast</span> <span class="meta">Unmapped</span></summary>
-          <div class="body"><p>Walkthrough notes and internal level IDs coming soon.</p></div>
+          <summary><span class="title-text">Chapter 6 · Lumbering Beast</span> <span class="meta">03_water_01</span></summary>
+          <div class="body"><p>Walkthrough notes coming soon.</p></div>
         </details>
       </li>
       <li class="card" data-kind="chapter">
         <details>
-          <summary><span class="title-text">Chapter 7 · Bounds and Leaps</span> <span class="meta">Unmapped</span></summary>
-          <div class="body"><p>Walkthrough notes and internal level IDs coming soon.</p></div>
+          <summary><span class="title-text">Chapter 7 · Bounds and Leaps</span> <span class="meta">03_water_02</span></summary>
+          <div class="body"><p>Walkthrough notes coming soon.</p></div>
         </details>
       </li>
       <li class="card" data-kind="chapter">
         <details>
-          <summary><span class="title-text">Chapter 8 · Encroachment</span> <span class="meta">Unmapped</span></summary>
-          <div class="body"><p>Walkthrough notes and internal level IDs coming soon.</p></div>
+          <summary><span class="title-text">Chapter 8 · Encroachment</span> <span class="meta">04_food_01</span></summary>
+          <div class="body"><p>Walkthrough notes coming soon.</p></div>
         </details>
       </li>
       <li class="card" data-kind="chapter">
         <details>
-          <summary><span class="title-text">Chapter 9 · Trading Up</span> <span class="meta">Unmapped</span></summary>
-          <div class="body"><p>Walkthrough notes and internal level IDs coming soon.</p></div>
+          <summary><span class="title-text">Chapter 9 · Trading Up</span> <span class="meta">04_food_02</span></summary>
+          <div class="body"><p>Walkthrough notes coming soon.</p></div>
         </details>
       </li>
       <li class="card" data-kind="chapter">
         <details>
-          <summary><span class="title-text">Chapter 10 · Reversal</span> <span class="meta">Unmapped</span></summary>
-          <div class="body"><p>Walkthrough notes and internal level IDs coming soon.</p></div>
+          <summary><span class="title-text">Chapter 10 · Reversal</span> <span class="meta">05_tube_01</span></summary>
+          <div class="body"><p>Walkthrough notes coming soon.</p></div>
         </details>
       </li>
       <li class="card" data-kind="chapter">
         <details>
-          <summary><span class="title-text">Chapter 11 · Acute Psychosis</span> <span class="meta">Unmapped</span></summary>
-          <div class="body"><p>Walkthrough notes and internal level IDs coming soon.</p></div>
+          <summary><span class="title-text">Chapter 11 · Acute Psychosis</span> <span class="meta">06_titan_01</span></summary>
+          <div class="body"><p>Walkthrough notes coming soon.</p></div>
         </details>
       </li>
       <li class="card" data-kind="chapter">
         <details>
-          <summary><span class="title-text">Chapter 12 · Yesterday's Problem</span> <span class="meta">Unmapped</span></summary>
-          <div class="body"><p>Walkthrough notes and internal level IDs coming soon.</p></div>
-        </details>
-      </li>
-    </ul>
-  </section>
-
-  <!-- 10. Internal areas & levels -->
-  <section class="guide-section" id="internal-areas" data-section="area" aria-labelledby="areas-heading">
-    <h2 id="areas-heading">Internal areas &amp; levels</h2>
-    <p class="note">The game's save files list <strong>22 levels</strong> total. Below are the <strong>6 confirmed internal areas</strong> so far; they will be merged into the chapter cards above once their boundaries are verified.</p>
-    <ul class="cards" id="area-list">
-      <li class="card" data-kind="area">
-        <details>
-          <summary><span class="title-text">Area 01 · gov</span> <span class="meta">3 levels seen</span></summary>
-          <div class="body">
-            <p>Where the game starts.</p>
-            <ul class="levels">
-              <li><code>01_gov_01</code></li>
-              <li><code>01_gov_02</code></li>
-              <li><code>01_gov_03</code></li>
-            </ul>
-          </div>
-        </details>
-      </li>
-      <li class="card" data-kind="area">
-        <details>
-          <summary><span class="title-text">Area 02 · mines</span> <span class="meta">1 level seen</span></summary>
-          <div class="body">
-            <ul class="levels">
-              <li><code>02_mines_01</code></li>
-            </ul>
-          </div>
-        </details>
-      </li>
-      <li class="card" data-kind="area">
-        <details>
-          <summary><span class="title-text">Area 03 · water</span> <span class="meta">2 levels seen</span></summary>
-          <div class="body">
-            <ul class="levels">
-              <li><code>03_water_01</code></li>
-              <li><code>03_water_02</code></li>
-            </ul>
-          </div>
-        </details>
-      </li>
-      <li class="card" data-kind="area">
-        <details>
-          <summary><span class="title-text">Area 04 · food</span> <span class="meta">1 level seen</span></summary>
-          <div class="body">
-            <ul class="levels">
-              <li><code>04_food_01</code></li>
-            </ul>
-          </div>
-        </details>
-      </li>
-      <li class="card" data-kind="area">
-        <details>
-          <summary><span class="title-text">Area 05 · tube</span> <span class="meta">1 level seen</span></summary>
-          <div class="body">
-            <ul class="levels">
-              <li><code>05_tube_01</code></li>
-            </ul>
-          </div>
-        </details>
-      </li>
-      <li class="card" data-kind="area">
-        <details>
-          <summary><span class="title-text">Area 06 · reactor</span> <span class="meta">2 levels seen</span></summary>
-          <div class="body">
-            <ul class="levels">
-              <li><code>06_reactor_01</code></li>
-              <li><code>06_reactor_02</code></li>
-            </ul>
-          </div>
+          <summary><span class="title-text">Chapter 12 · Yesterday's Problem</span> <span class="meta">06_titan_reactor_01</span></summary>
+          <div class="body"><p>Walkthrough notes coming soon.</p></div>
         </details>
       </li>
     </ul>
@@ -1585,6 +1547,9 @@ footer p{margin:.5rem 0}
 
     var padRows = [].slice.call(document.querySelectorAll('#pad-controls-table tbody tr'));
     var padTableBlock = document.getElementById('pad-table-block');
+
+    var chapterRows = [].slice.call(document.querySelectorAll('#chapter-table tbody tr'));
+    var chapterTableBlock = document.getElementById('chapter-table-block');
 
     var controlNotes = [].slice.call(document.querySelectorAll('.control-note'));
     var controlNotesBlock = document.getElementById('control-notes-block');
@@ -1650,6 +1615,10 @@ footer p{margin:.5rem 0}
       var upgradesInFilter = (activeFilter === 'all' || activeFilter === 'upgrade');
       var shownStoreRows = filterTable(storeRows, storeTableBlock, upgradesInFilter, term);
 
+      // Filter Chapters & Level IDs table rows
+      var chaptersInFilter = (activeFilter === 'all' || activeFilter === 'chapter');
+      var shownChapterRows = filterTable(chapterRows, chapterTableBlock, chaptersInFilter, term);
+
       // Filter Controls tables and Control Notes cards
       var controlsInFilter = (activeFilter === 'all' || activeFilter === 'control');
       var shownKbRows = filterTable(kbRows, kbTableBlock, controlsInFilter, term);
@@ -1688,8 +1657,9 @@ footer p{margin:.5rem 0}
 
         var hasCards = (sectionCardCounts[secKind] || 0) > 0;
         var hasStoreTable = (secKind === 'upgrade' && shownStoreRows > 0);
+        var hasChapterTable = (secKind === 'chapter' && shownChapterRows > 0);
         var hasControlsContent = (secKind === 'control' && (shownControlRows > 0 || shownControlNotes > 0));
-        sec.hidden = !(secInFilter && (hasCards || hasStoreTable || hasControlsContent));
+        sec.hidden = !(secInFilter && (hasCards || hasStoreTable || hasChapterTable || hasControlsContent));
       });
 
       // Live status count
@@ -1697,6 +1667,7 @@ footer p{margin:.5rem 0}
       var totalMatches =
         shownCards +
         shownStoreRows +
+        shownChapterRows +
         shownControlRows +
         shownControlNotes +
         (overviewMatched ? 1 : 0) +
@@ -1709,12 +1680,14 @@ footer p{margin:.5rem 0}
           if (ngPlusMatched) extras.push('New Game+');
           count.textContent =
             'Matches: ' + shownCards + ' cards, ' +
+            shownChapterRows + ' levels, ' +
             shownStoreRows + ' store items, ' +
             shownControlRows + ' control bindings' +
             (extras.length ? ' (+ ' + extras.join(', ') + ')' : '');
         } else {
           count.textContent =
             'Showing all ' + cards.length + ' cards, ' +
+            chapterRows.length + ' levels, ' +
             storeRows.length + ' store items, and ' +
             totalControlRows + ' control bindings';
         }
@@ -1726,6 +1699,10 @@ footer p{margin:.5rem 0}
         count.textContent =
           'Showing ' + shownCards + ' of ' + matchedCards + ' upgrade cards and ' +
           shownStoreRows + ' of ' + storeRows.length + ' store items';
+      } else if (activeFilter === 'chapter') {
+        count.textContent =
+          'Showing ' + shownChapterRows + ' of ' + chapterRows.length + ' levels and ' +
+          shownCards + ' of ' + matchedCards + ' chapter cards';
       } else if (activeFilter === 'control') {
         count.textContent =
           'Showing ' + shownKbRows + ' of ' + kbRows.length + ' keyboard/mouse bindings and ' +

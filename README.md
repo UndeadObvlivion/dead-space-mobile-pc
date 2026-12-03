@@ -134,6 +134,7 @@ Rough order, not firm:
 - [APK import and isolated tests](docs/APK_IMPORT.md), [APK inventory](docs/ANDROID_ASSET_SUPPORT.md)
 - [Save/load reliability](docs/SAVE_LOAD_RELIABILITY.md), [save file format](docs/SAVE_FORMAT.md)
 - [Audio and subtitles](docs/AUDIO_SUBTITLES.md)
+- [Difficulty, damage, armor and health regeneration](docs/DIFFICULTY_AND_HEALTH.md)
 - [Building from source, tests, CI and source layout](docs/DEVELOPMENT.md), [Releasing](docs/RELEASING.md)
 - Engine & hook design notes: [solver row initialization](docs/SOLVER_ROW_INITIALIZATION.md),
   [scripted input ownership](docs/SCRIPTED_INPUT_OWNERSHIP.md), [store list lifetime](docs/STORE_LIST_LIFETIME.md),

@@ -76,7 +76,8 @@ Names are exactly as stored. Meanings are what the key name and the game's own f
 - `current_level`: `level_id` (string, for example `03_water_02`), `savetype` (`new_level` or `checkpoint`; other values
   **unknown**), `next_actor_id` (counter behind the generated actor names `uan_NNNN`), `cheat_game`, `demo_game`.
 - `misc`: `difficulty` (string; `SOFT` seen in saves; `SaveGame::getDifficultyString` / `getDifficulty` in the game
-  library define `NONE`, `SOFT`, `NORMAL`, `HARD`, `DIFF_NIGHT`), `time` and `level_time` (int32 milliseconds;
+  library map `-1=NONE`, `0=NORMAL` (Medium), `1=HARD`, `2=SOFT` (Easy), `3=DIFF_NIGHT` (Nightmare) — see
+  [DIFFICULTY_AND_HEALTH.md](DIFFICULTY_AND_HEALTH.md)), `time` and `level_time` (int32 milliseconds;
   **unknown** whether `level_time` restarts per level - both were equal, probably because the test profile jumped
   levels), `gameCompleted` (bool; read by `LayerMainMenu` / `ProfileButton` for completed-slot New Game+ flow),
   `nonPlasmaCutterUsed`, `plus` (new game plus).

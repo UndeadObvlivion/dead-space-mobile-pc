@@ -1,51 +1,33 @@
 # Controls configuration and input internals
 
-For the default **Modern** keyboard, mouse and controller bindings, see the
+For the default keyboard, mouse and controller bindings, see the
 [online player guide](https://dafioram.github.io/dead-space-mobile-pc/#controls)
 ([source](player-guide/index.html)).
 
-This document covers `userdata/port_settings.ini` options, the **Classic Port** preset differences
-and upgrade migration, mouse/controller technical behaviour, input state-machine rules and how
-interaction targeting picks objects.
+This document covers `userdata/port_settings.ini` options, the **Combine Kinesis/Interact** option
+and legacy Classic Port migration, mouse/controller technical behaviour, input state-machine rules
+and how interaction targeting picks objects.
 
-## Control presets and Classic Port differences
+## Combine Kinesis/Interact and legacy Classic Port migration
 
-Two control presets are available in **Options -> Controls** and **Options -> Controller**
-(**Control Preset**, saved as `control_preset = modern` or `classic`):
+The **Classic Port** control preset has been removed in favour of one unified control scheme plus
+a **Combine Kinesis/Interact** toggle (`combine_kinesis = 0` or `1`, available in both
+**Options -> Controls** and **Options -> Controller**):
 
-- **Modern** (default on fresh installs with no existing `userdata/port_settings.ini`):
-  splits nearby interaction from kinesis grab/release, adds a run toggle, allows stasis and zero-G
-  jump without holding aim, cycles owned weapons on `D-pad Left / Right`, and enables PlayStation
-  button labels and physical Touchpad click for RIG on PS4/PS5.
-- **Classic Port** (preserved automatically when an existing `userdata/port_settings.ini` has no
-  `control_preset` key): keeps the original port bindings for users upgrading from older builds.
+- **Separate (default, `combine_kinesis = 0`):** `Interact` (`E` / `A` / `Cross`) operates only
+  nearby non-telekinesis objects, and `Kinesis` (`F` / `B` / `Circle`) handles kinesis grab/release.
+- **Combined (`combine_kinesis = 1`):** `Interact` operates nearby objects and falls back to
+  grabbing a kinesis target within ~9 m (or releasing if carrying). The dedicated `Kinesis` binding
+  continues to work as an optional kinesis-only button so custom bindings are preserved when
+  toggling back and forth.
+- **One-time migration:** existing `userdata/port_settings.ini` files from older releases with
+  `control_preset = classic` (or pre-v1.3 files without `control_preset` or `combine_kinesis`) are
+  migrated once on startup to `combine_kinesis = 1` while preserving existing custom `bind_*` /
+  `padbind_*` entries and retiring the obsolete `control_preset` key. Fresh installs and v1.3
+  `control_preset = modern` configs default to `combine_kinesis = 0` (separate).
 
 Existing custom `bind_*` / `padbind_*` entries in `userdata/port_settings.ini` are never reset on
-startup or controller hotplug. Switching **Control Preset** explicitly in Options applies the
-chosen preset's defaults and clears old binding overrides.
-
-### Classic Port keyboard differences (vs. Modern)
-
-| Action | Classic Port default |
-|---|---|
-| Interact | `E` (nearby interact, plus distant kinesis grab fallback and release when carrying) |
-| Kinesis | unbound (`-`) |
-| Run (toggle) | unbound (`-`) |
-| Stasis | `F` |
-| Stomp | `C` |
-| Zero-G Jump | `Space` |
-
-### Classic Port controller differences (vs. Modern)
-
-| Action | Classic Port default |
-|---|---|
-| Fire (aiming) / Melee (lowered) | `RT` / `R2` |
-| Alt fire (aiming) / Stomp (lowered) | `RB` / `R1` |
-| Interact + kinesis fallback | `A` / `Cross` |
-| Quick turn (lowered) / Zero-G jump (aiming) | `B` / `Circle` |
-| Direct weapon slots 1–4 | `D-pad` |
-| Navigation line | `R3` |
-| RIG | `View` / `Back` / `Share` / `Select` |
+startup or controller hotplug.
 
 ## Options menu and `port_settings.ini`
 
@@ -62,12 +44,12 @@ last visible row; a bar on the right shows scroll position):
   external PNG/HD KTX1 texture overrides on next start — see [TEXTURE_PACKS.md](TEXTURE_PACKS.md)), **V-Sync** (No/Yes, on by default; caps to monitor refresh rate),
   **Frame Rate Limit** (60 / 120 / 144 / 240 / Unlimited, default 60; rates above 60 are untested
   beyond walking speed) and **Show FPS** (No/Yes, off by default).
-- **Controls**: **Control Preset**, **Mouse Sensitivity** (10–300%), **Mouse Smoothing**,
-  **Free Look (Standing)**, remappable keyboard/mouse rows (`Esc` cancels; picking a key already in
-  use swaps bindings) and **Reset Controls**.
-- **Controller**: **Control Preset**, **Stick Sensitivity** (10–300%), remappable controller rows
-  (`Start`/`Options`/`Menu` cannot be bound; actions may share a button when split by aiming) and
-  **Reset Controller**.
+- **Controls**: **Mouse Sensitivity** (10–300%), **Mouse Smoothing**, **Free Look (Standing)**,
+  **Combine Kinesis/Interact** (No/Yes, default No), remappable keyboard/mouse rows (`Esc` cancels;
+  picking a key already in use swaps bindings) and **Reset Controls**.
+- **Controller**: **Stick Sensitivity** (10–300%), **Combine Kinesis/Interact** (No/Yes, mirrored
+  with Controls), remappable controller rows (`Start`/`Options`/`Menu` cannot be bound; actions may
+  share a button when split by aiming) and **Reset Controller**.
 
 Technical details:
 
@@ -86,8 +68,8 @@ Technical details:
   jitter). **Free Look (Standing)** orbits the camera around Vandal while standing still; moving,
   aiming or any action turns Vandal to face the camera. The game's own **Look Sensitivity** (Camera
   page) multiplies on top (1.0x at default).
-- **`userdata/port_settings.ini`:** created lazily when a setting, preset or binding is changed.
-  Recognised keys: `control_preset`, `msaa`, `mouse_sensitivity`, `mouse_smoothing`, `free_look`,
+- **`userdata/port_settings.ini`:** created lazily when a setting or binding is changed.
+  Recognised keys: `combine_kinesis`, `msaa`, `mouse_sensitivity`, `mouse_smoothing`, `free_look`,
   `renderer`, `anisotropy`, `reversed_depth`, `bloom`, `sharpen`, `ambient_occlusion`,
   `dynamic_lights`, `specular`, `shadows`, `light_shadows`, `light_contrast`, `vignette`,
   `texture_packs`, `vsync`, `show_fps`, `fps_limit`, `pad_sensitivity`, `bind_<control>` (SDL key
@@ -106,7 +88,7 @@ Any controller SDL recognises works and can be plugged in or swapped at any time
   `L1`/`R1`, `L2`/`R2`, `Touchpad`, `Share`/`Options` on PS4/PS5, `Select`/`Start` on PS3) in both
   the Options menu and on-screen prompts.
 - **Physical Touchpad click:** on PS4/PS5 controllers whose physical touchpad button is exposed by
-  SDL (`SDL_CONTROLLER_BUTTON_TOUCHPAD`), the Modern preset defaults **RIG** to Touchpad click
+  SDL (`SDL_CONTROLLER_BUTTON_TOUCHPAD`), **RIG** defaults to Touchpad click
   (never touch, swipe or finger movement).
 - **Safe fallback:** if Steam Input, an adapter or a PS3/Xbox controller hides or lacks the touchpad
   button, **RIG** automatically falls back to `Back`/`View`/`Share`/`Select` so it is never
@@ -125,15 +107,15 @@ Any controller SDL recognises works and can be plugged in or swapped at any time
 - **Run toggle latch:** hold-run OR run-toggle requests running while moving forward and not aiming.
   Stopping movement, raising aim, opening menus, losing window focus or disconnecting a controller
   clears the toggle.
-- **Owned-weapon cycling:** mouse wheel and Modern `D-pad Left / Right` share the same traversal,
+- **Owned-weapon cycling:** mouse wheel and `D-pad Left / Right` share the same traversal,
   skipping unowned slots, never selecting the stasis slot and doing nothing if only one gun is owned.
 - **Cinematic skip path:** skipping ends the cinematic immediately through the game's own
   end-of-animation path (state 2, then 3) so control, HUD, objective and tutorial resume naturally.
   If one is still playing 0.5 s later, the game clock is fast-forwarded through it instead.
 - **Dynamic prompts:** touch instructions are reworded for keyboard/mouse and controllers (English
   only; non-English prompt strings are left untouched) and tutorial touch graphics (arrows, hand,
-  device pictures) are hidden. Prompts, loading hints, open tutorial boxes and grab prompts switch
-  live across keyboard/mouse, Xbox, PS4/PS5, PS3 and presets.
+  device pictures) are hidden. Prompts, loading hints, open tutorial boxes and grab prompts update
+  live for custom bindings, `Combine Kinesis/Interact`, and Xbox, PS4/PS5, PS3 and keyboard/mouse.
 - **Menus, power-node locks, bench, store and quitting:** while any of these is open, the mouse is
   freed (moving it hides the keyboard highlight) and menu navigation keys / controller buttons drive
   its widgets. **Quit** is appended to the main menu's bottom bar and triggers the game's own exit
@@ -150,13 +132,14 @@ camera looks. Every usable object has a zone: its 3D bounding box, padded to at 
 without a physical body (control panels, stores, power node locks, O2 stations) get a zone built
 around the spot where the game shows their tap icon.
 
-- In **Modern**, `E` / `A` / `Cross` uses only the nearest overlapping nearby-usable object (doors,
-  pickups, lockers, terminals, benches, stores, covered switches) and never grabs kinesis objects;
-  `F` / `B` / `Circle` targets only kinesis objects (grab within ~9 m straight ahead, or release when
-  already carrying).
-- In **Classic Port**, `E` / `A` / `Cross` uses the nearest overlapping nearby-usable object and,
-  with nothing nearby in reach, falls back to grabbing a kinesis target within ~9 m straight ahead
-  (or releasing if already carrying).
+- With **Combine Kinesis/Interact** off (default), `E` / `A` / `Cross` uses only the nearest
+  overlapping nearby-usable object (doors, pickups, lockers, terminals, benches, stores, covered
+  switches) and never grabs kinesis objects; `F` / `B` / `Circle` targets only kinesis objects
+  (grab within ~9 m straight ahead, or release when already carrying).
+- With **Combine Kinesis/Interact** on (`combine_kinesis = 1`), `E` / `A` / `Cross` uses the
+  nearest overlapping nearby-usable object and, with nothing nearby in reach, falls back to
+  grabbing a kinesis target within ~9 m straight ahead (or releasing if already carrying); the
+  dedicated `F` / `B` / `Circle` kinesis binding still works if pressed.
 
 Plain shoot switches are not used with Interact (shoot them); covered ones are opened with Interact.
 The nearby-object search measures distance to the interaction zone, not the object's origin, so

@@ -1,4 +1,4 @@
-// Pure contextual input dispatch, preset selection, controller-family naming,
+// Pure contextual input dispatch, initial control migration, controller-family naming,
 // run-toggle policy and owned-weapon cycling helpers.
 // Shared by keyboard/mouse and controller routing so every rule is defined once and unit-tested.
 #pragma once
@@ -11,27 +11,42 @@
 
 namespace input {
 
-enum class ControlPreset {
-    classic,
-    modern,
-};
-
 enum class PadFamily {
     xbox,
     playstation,  // PS4 / PS5
     ps3,
 };
 
-// Fresh installs (no port_settings.ini) default to Modern. Existing port_settings.ini files
-// without an explicit control_preset stay on Classic Port so upgrading users keep their setup.
-inline ControlPreset resolve_initial_preset(bool settings_file_existed, const std::string& saved_value) {
-    if (saved_value == "modern") return ControlPreset::modern;
-    if (saved_value == "classic") return ControlPreset::classic;
-    return settings_file_existed ? ControlPreset::classic : ControlPreset::modern;
-}
+struct InitialControlConfig {
+    bool combine_kinesis = false;
+    bool migrated_from_classic = false;
+    bool persist_migration = false;  // write combine_kinesis and clear legacy control_preset
+};
 
-inline const char* preset_setting_name(ControlPreset p) {
-    return p == ControlPreset::modern ? "modern" : "classic";
+// Resolve initial Combine Kinesis / Interact state and one-time Classic Port migration:
+//   - Explicit combine_kinesis in port_settings.ini ("0" or non-zero) always wins.
+//   - Otherwise, an existing file with control_preset=classic or no control_preset at all
+//     (v1.2 / v1.3 Classic Port) migrates once to combine_kinesis=true.
+//   - Fresh installs and v1.3 Modern configs default to combine_kinesis=false (separate buttons).
+inline InitialControlConfig resolve_initial_controls(bool settings_file_existed,
+                                                     const std::string& saved_preset,
+                                                     const std::string& saved_combine_kinesis) {
+    if (!saved_combine_kinesis.empty()) {
+        int val = 0;
+        try {
+            val = std::stoi(saved_combine_kinesis);
+        } catch (...) {
+            val = 0;
+        }
+        return {val != 0, false, !saved_preset.empty()};
+    }
+    if (saved_preset == "classic" || (settings_file_existed && saved_preset.empty())) {
+        return {true, true, true};
+    }
+    if (saved_preset == "modern") {
+        return {false, false, true};
+    }
+    return {false, false, false};
 }
 
 struct LoadedBinding {
@@ -57,12 +72,12 @@ inline PadFamily classify_pad_family(int sdl_controller_type) {
     return PadFamily::xbox;
 }
 
-// Default RIG button for a controller given preset, controller family and exposed touchpad button.
+// Default RIG button for a controller given controller family and exposed touchpad button.
 // Touchpad means physical button click, never touch/swipe. If hidden by Steam Input or an adapter
 // (or on PS3/Xbox), fall back to Back/Select/Share so RIG is never inaccessible.
-inline int default_rig_pad_code(ControlPreset preset, PadFamily family, bool has_touchpad,
+inline int default_rig_pad_code(PadFamily family, bool has_touchpad,
                                 int back_code, int touchpad_code) {
-    if (preset == ControlPreset::modern && family == PadFamily::playstation && has_touchpad)
+    if (family == PadFamily::playstation && has_touchpad)
         return touchpad_code;
     return back_code;
 }
@@ -131,26 +146,22 @@ inline DispatchResult resolve_keyboard_fire(ActionState s) {
 }
 
 // Keyboard dedicated melee (V / Mouse 4):
-//   - Modern: carrying a kinesis object throws instead of swinging; otherwise melee (including aiming)
-//   - Classic: melee
-inline DispatchResult resolve_keyboard_melee(ActionState s, ControlPreset preset = ControlPreset::modern) {
-    if (preset == ControlPreset::modern && s.holding_kinesis) return DispatchResult::throw_kinesis;
+//   - carrying a kinesis object throws instead of swinging; otherwise melee (including aiming)
+inline DispatchResult resolve_keyboard_melee(ActionState s) {
+    if (s.holding_kinesis) return DispatchResult::throw_kinesis;
     return DispatchResult::melee;
 }
 
-// Keyboard stomp (Space in Modern, C in Classic):
-//   - Modern: stomp only with weapon lowered; no-op while aiming (not an invented throw)
-//   - Classic: passes stomp directly to the game
-inline DispatchResult resolve_keyboard_stomp(ActionState s, ControlPreset preset = ControlPreset::modern) {
-    if (preset == ControlPreset::modern && s.aiming()) return DispatchResult::none;
+// Keyboard stomp (Space):
+//   - stomp only with weapon lowered; no-op while aiming (not an invented throw)
+inline DispatchResult resolve_keyboard_stomp(ActionState s) {
+    if (s.aiming()) return DispatchResult::none;
     return DispatchResult::stomp;
 }
 
 // Weapon firing-mode switch (X / Middle Mouse, and controller RB/R1 while aiming):
-//   - Modern: only when weapon is raised with aim held, and never while carrying a kinesis object
-//   - Classic: passes alt-fire to the game (except while carrying in modern)
-inline DispatchResult resolve_mode_switch(ActionState s, ControlPreset preset = ControlPreset::modern) {
-    if (preset == ControlPreset::classic) return DispatchResult::alt_fire;
+//   - only when weapon is raised with aim held, and never while carrying a kinesis object
+inline DispatchResult resolve_mode_switch(ActionState s) {
     if (s.holding_kinesis) return DispatchResult::none;
     return (s.weapon_raised && s.aim_held) ? DispatchResult::alt_fire : DispatchResult::none;
 }
@@ -162,24 +173,12 @@ struct PadCombatFlags {
     bool alt_fire = false;
 };
 
-// Controller combat button dispatch:
-//   - Modern (RT/R2 = fire + stomp, RB/R1 = melee + alt_fire):
-//     Held-object priority comes first: fire or melee button throws regardless of aiming,
-//     never also shooting, stomping, swinging or switching mode.
-//     Outside kinesis: fire and alt_fire require aiming; stomp and melee require weapon lowered.
-//   - Classic (RT = fire/melee, RB = stomp/alt_fire):
-//     Preserves original RT fire/melee/throw and RB stomp/alt_fire split.
-inline DispatchResult resolve_pad_combat(PadCombatFlags f, ActionState s,
-                                         ControlPreset preset = ControlPreset::modern,
-                                         bool in_grab = false) {
+// Controller combat button dispatch (RT/R2 = fire + stomp, RB/R1 = melee + alt_fire):
+//   Held-object priority comes first: fire or melee button throws regardless of aiming,
+//   never also shooting, stomping, swinging or switching mode.
+//   Outside kinesis: fire and alt_fire require aiming; stomp and melee require weapon lowered.
+inline DispatchResult resolve_pad_combat(PadCombatFlags f, ActionState s, bool in_grab = false) {
     if (in_grab && (f.fire || f.melee)) return DispatchResult::fire;
-    if (preset == ControlPreset::classic) {
-        if (f.fire) return resolve_keyboard_fire(s);
-        if (f.alt_fire && s.aiming()) return DispatchResult::alt_fire;
-        if (f.stomp && !s.aiming()) return DispatchResult::stomp;
-        if (f.melee) return resolve_keyboard_melee(s, preset);
-        return DispatchResult::none;
-    }
     if (s.holding_kinesis) {
         if (f.fire || f.melee) return DispatchResult::throw_kinesis;
         if (f.stomp && !s.aiming()) return DispatchResult::stomp;
@@ -190,16 +189,6 @@ inline DispatchResult resolve_pad_combat(PadCombatFlags f, ActionState s,
     if (f.stomp && !s.aiming()) return DispatchResult::stomp;
     if (f.melee && !s.aiming()) return DispatchResult::melee;
     return DispatchResult::none;
-}
-
-// In Classic Port, Quick Turn and Zero-G Jump share B (split by aiming).
-// In Modern, they have dedicated bindings and work regardless of aiming.
-inline bool pad_quick_turn_allowed(bool aiming, ControlPreset preset) {
-    return preset == ControlPreset::modern || !aiming;
-}
-
-inline bool pad_jump_allowed(bool aiming, ControlPreset preset) {
-    return preset == ControlPreset::modern || aiming;
 }
 
 // Run-toggle policy shared by keyboard (Caps Lock) and controller (L3):

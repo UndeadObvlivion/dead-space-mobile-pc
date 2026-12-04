@@ -725,7 +725,7 @@ int main(int argc, char** argv) {
         if (int grab = input::grab(); grab != input::kGrabStateNone) {
             // grabbed: the button prompt, in place of the game's swipe / tap instructions
             const bool pad = input::using_pad();
-            const char* action = (pad && input::preset() == input::ControlPreset::modern) ? "interact" : "melee";
+            const char* action = pad ? "interact" : "melee";
             std::string key = input::action_label(action, pad);
             for (char& ch : key) ch = char(std::toupper(static_cast<unsigned char>(ch)));
             const bool mash = grab == int(input::GrappleState::lurker_tap) || grab == input::kGrabStateSwarmAttached;

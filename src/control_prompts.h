@@ -25,7 +25,7 @@ enum class SwipePromptContext {
 };
 
 struct PromptBindings {
-    ControlPreset preset = ControlPreset::modern;
+    bool combine_kinesis = false;
     bool pad = false;
     std::string confirm_btn = "A";
     std::function<std::string(const char*)> key;
@@ -84,7 +84,6 @@ inline bool format_prompt(std::string_view id, const PromptBindings& b, SwipePro
     if (!b.key || !is_prompt_id(id)) return false;
 
     const bool pad = b.pad;
-    const bool modern = b.preset == ControlPreset::modern;
     auto key = [&](const char* action) { return b.key(action); };
 
     if (id == "TAP_TO_CONTINUE") {
@@ -100,12 +99,12 @@ inline bool format_prompt(std::string_view id, const PromptBindings& b, SwipePro
             out = "Press " + key("melee");
             return true;
         }
-        const std::string struggle = (pad && modern) ? key("interact") : key("melee");
+        const std::string struggle = pad ? key("interact") : key("melee");
         out = "Press " + struggle;
         return true;
     }
     if (id == "TAP") {
-        const std::string struggle = (pad && modern) ? key("interact") : key("melee");
+        const std::string struggle = pad ? key("interact") : key("melee");
         out = "Tap " + struggle;
         return true;
     }
@@ -166,12 +165,11 @@ inline bool format_prompt(std::string_view id, const PromptBindings& b, SwipePro
         return true;
     }
     if (id == "TUTORIAL_STASIS_TEXT") {
-        out = modern ? ("Press " + key("stasis") + " to fire a stasis blast at the door.")
-                     : ("While aiming, press " + key("stasis") + " to fire a stasis blast at the door.");
+        out = "Press " + key("stasis") + " to fire a stasis blast at the door.";
         return true;
     }
     if (id == "TUTORIAL_KINESIS_TEXT" || id == "LOADING_TIP_07") {
-        const std::string kin = modern ? key("kinesis") : key("interact");
+        const std::string kin = b.combine_kinesis ? key("interact") : key("kinesis");
         out = "Press " + kin + " to grab an object with kinesis. Press " + kin + " again to drop it, or " +
               key("fire") + " to launch it.";
         return true;
@@ -183,7 +181,7 @@ inline bool format_prompt(std::string_view id, const PromptBindings& b, SwipePro
     if (id == "TUTORIAL_WEAPON_SELECT_TEXT" || id == "LOADING_TIP_17") {
         const std::string weapon_sel =
             !pad ? "Press 1-4 or use the mouse wheel"
-                 : (modern ? ("Use " + key("weapon_prev") + " / " + key("weapon_next")) : "Use the D-pad");
+                 : ("Use " + key("weapon_prev") + " / " + key("weapon_next"));
         if (id == "TUTORIAL_WEAPON_SELECT_TEXT")
             out = weapon_sel + " to select a weapon. " + key("rig") + " opens the RIG.";
         else
@@ -196,8 +194,7 @@ inline bool format_prompt(std::string_view id, const PromptBindings& b, SwipePro
         return true;
     }
     if (id == "TUTORIAL_ZERO_G_JUMP_TEXT") {
-        out = modern ? ("Look at a walkable surface and press " + key("jump") + " to perform a Zero-G jump.")
-                     : ("Aim at a walkable surface and press " + key("jump") + " to perform a Zero-G jump.");
+        out = "Look at a walkable surface and press " + key("jump") + " to perform a Zero-G jump.";
         return true;
     }
     if (id == "TUTORIAL_BENCH_TEXT") {
@@ -253,15 +250,12 @@ inline bool format_prompt(std::string_view id, const PromptBindings& b, SwipePro
         return true;
     }
     if (id == "LOADING_TIP_16") {
-        out = modern ? ("Press " + key("stasis") +
-                        " to fire a stasis blast. Stasis slows down enemies dramatically for a short period of time.")
-                     : ("Press " + key("stasis") +
-                        " while aiming to fire a stasis blast. Stasis slows down enemies dramatically for a short period of time.");
+        out = "Press " + key("stasis") +
+              " to fire a stasis blast. Stasis slows down enemies dramatically for a short period of time.";
         return true;
     }
     if (id == "LOADING_TIP_18") {
-        out = modern ? ("In Zero-G, look at a walkable surface and press " + key("jump") + " to jump.")
-                     : ("In Zero-G, aim at a walkable surface and press " + key("jump") + " to jump.");
+        out = "In Zero-G, look at a walkable surface and press " + key("jump") + " to jump.";
         return true;
     }
     return false;

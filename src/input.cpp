@@ -229,6 +229,8 @@ const PadDef kPad[P_COUNT] = {
 };
 int g_padbind[P_COUNT];
 bool g_padbind_custom[P_COUNT] = {};
+std::mutex g_bind_lock;
+std::atomic<u32> g_binding_gen{1};
 std::atomic<float> g_health_frac{1.0f};  // player health / maximum
 bool g_run_toggle = false;      // sprint switched on with Caps Lock / L3, until movement stops or aiming starts
 bool g_pad_down[128] = {};      // by code - kPadCode
@@ -302,8 +304,12 @@ void refresh_pad_defaults() {
     const ControlPreset p = g_preset.load();
     const PadFamily fam = g_pad_family.load();
     const bool tp = g_pad_has_touchpad.load();
-    for (int i = 0; i < P_COUNT; i++)
-        if (!g_padbind_custom[i]) g_padbind[i] = pad_default_code(p, i, fam, tp);
+    {
+        std::lock_guard lk(g_bind_lock);
+        for (int i = 0; i < P_COUNT; i++)
+            if (!g_padbind_custom[i]) g_padbind[i] = pad_default_code(p, i, fam, tp);
+    }
+    g_binding_gen.fetch_add(1, std::memory_order_relaxed);
 }
 
 void refresh_pad_capabilities() {
@@ -329,20 +335,24 @@ void load_bindings() {
     if (saved_preset != "modern" && saved_preset != "classic")
         settings::seed_string("control_preset", preset_setting_name(p));
     LOGI("input: control preset=%s (settings_file=%d)", preset_setting_name(p), settings::loaded_from_file() ? 1 : 0);
-    for (int i = 0; i < B_COUNT; i++) {
-        const std::string saved = settings::get_string(std::string("bind_") + kBindings[i].key, "");
-        const auto resolved = resolve_loaded_binding(saved, code_from_name(saved), kb_default_code(p, i));
-        g_bind_custom[i] = resolved.custom;
-        g_bind[i] = resolved.code;
+    {
+        std::lock_guard lk(g_bind_lock);
+        for (int i = 0; i < B_COUNT; i++) {
+            const std::string saved = settings::get_string(std::string("bind_") + kBindings[i].key, "");
+            const auto resolved = resolve_loaded_binding(saved, code_from_name(saved), kb_default_code(p, i));
+            g_bind_custom[i] = resolved.custom;
+            g_bind[i] = resolved.code;
+        }
+        const PadFamily fam = g_pad_family.load();
+        const bool tp = g_pad_has_touchpad.load();
+        for (int i = 0; i < P_COUNT; i++) {
+            const std::string saved = settings::get_string(std::string("padbind_") + kPad[i].b.key, "");
+            const auto resolved = resolve_loaded_binding(saved, pad_code_from_name(saved), pad_default_code(p, i, fam, tp));
+            g_padbind_custom[i] = resolved.custom;
+            g_padbind[i] = resolved.code;
+        }
     }
-    const PadFamily fam = g_pad_family.load();
-    const bool tp = g_pad_has_touchpad.load();
-    for (int i = 0; i < P_COUNT; i++) {
-        const std::string saved = settings::get_string(std::string("padbind_") + kPad[i].b.key, "");
-        const auto resolved = resolve_loaded_binding(saved, pad_code_from_name(saved), pad_default_code(p, i, fam, tp));
-        g_padbind_custom[i] = resolved.custom;
-        g_padbind[i] = resolved.code;
-    }
+    g_binding_gen.fetch_add(1, std::memory_order_relaxed);
 }
 bool code_down(int code) {
     if (code <= 0) return false;
@@ -1106,16 +1116,20 @@ void set_preset(ControlPreset p) {
     settings::erase_prefix("bind_");
     settings::erase_prefix("padbind_");
     settings::set_string("control_preset", preset_setting_name(p));
-    for (int i = 0; i < B_COUNT; i++) {
-        g_bind_custom[i] = false;
-        g_bind[i] = kb_default_code(p, i);
+    {
+        std::lock_guard lk(g_bind_lock);
+        for (int i = 0; i < B_COUNT; i++) {
+            g_bind_custom[i] = false;
+            g_bind[i] = kb_default_code(p, i);
+        }
+        const PadFamily fam = g_pad_family.load();
+        const bool tp = g_pad_has_touchpad.load();
+        for (int i = 0; i < P_COUNT; i++) {
+            g_padbind_custom[i] = false;
+            g_padbind[i] = pad_default_code(p, i, fam, tp);
+        }
     }
-    const PadFamily fam = g_pad_family.load();
-    const bool tp = g_pad_has_touchpad.load();
-    for (int i = 0; i < P_COUNT; i++) {
-        g_padbind_custom[i] = false;
-        g_padbind[i] = pad_default_code(p, i, fam, tp);
-    }
+    g_binding_gen.fetch_add(1, std::memory_order_relaxed);
     LOGI("input: switched control preset to %s", preset_setting_name(p));
 }
 
@@ -1123,6 +1137,7 @@ int binding_count() { return B_COUNT; }
 int pad_binding_count() { return P_COUNT; }
 bool using_pad() { return g_pad_active; }
 PadFamily pad_family() { return g_pad_family; }
+unsigned binding_generation() { return g_binding_gen.load(std::memory_order_relaxed); }
 const Binding& binding(int i) { return i >= kPadBindBase ? kPad[i - kPadBindBase].b : kBindings[i]; }
 int binding_code(int i) { return i >= kPadBindBase ? active_pad_code(i - kPadBindBase) : g_bind[i]; }
 void reset_pad_bindings() {
@@ -1130,10 +1145,14 @@ void reset_pad_bindings() {
     const ControlPreset p = g_preset.load();
     const PadFamily fam = g_pad_family.load();
     const bool tp = g_pad_has_touchpad.load();
-    for (int i = 0; i < P_COUNT; i++) {
-        g_padbind_custom[i] = false;
-        g_padbind[i] = pad_default_code(p, i, fam, tp);
+    {
+        std::lock_guard lk(g_bind_lock);
+        for (int i = 0; i < P_COUNT; i++) {
+            g_padbind_custom[i] = false;
+            g_padbind[i] = pad_default_code(p, i, fam, tp);
+        }
     }
+    g_binding_gen.fetch_add(1, std::memory_order_relaxed);
 }
 std::string action_label_for(const std::string& key, bool pad, PadFamily family, ControlPreset p) {
     if (pad) {
@@ -1141,6 +1160,7 @@ std::string action_label_for(const std::string& key, bool pad, PadFamily family,
         const std::string lookup = (p == ControlPreset::classic && key == "melee") ? "fire" : key;
         const bool has_tp = (family == PadFamily::playstation) &&
                             ((g_pad && g_pad_family.load() == PadFamily::playstation) ? g_pad_has_touchpad.load() : true);
+        std::lock_guard lk(g_bind_lock);
         for (int i = 0; i < P_COUNT; i++) {
             if (lookup != kPad[i].b.key) continue;
             int code = (p == g_preset.load() && g_padbind_custom[i])
@@ -1151,6 +1171,7 @@ std::string action_label_for(const std::string& key, bool pad, PadFamily family,
         }
         return "?";
     }
+    std::lock_guard lk(g_bind_lock);
     for (int i = 0; i < B_COUNT; i++) {
         if (key != kBindings[i].key) continue;
         int code = (p == g_preset.load() && g_bind_custom[i]) ? g_bind[i] : kb_default_code(p, i);
@@ -1165,29 +1186,43 @@ void set_binding(int i, int code) {
     if (i >= kPadBindBase) {  // controller: buttons may be shared (the action taken depends on aiming)
         const int idx = i - kPadBindBase;
         if (idx >= P_COUNT) return;
-        g_padbind[idx] = code;
-        g_padbind_custom[idx] = true;
+        {
+            std::lock_guard lk(g_bind_lock);
+            g_padbind[idx] = code;
+            g_padbind_custom[idx] = true;
+        }
         settings::set_string(std::string("padbind_") + kPad[idx].b.key, code_name(code));
+        g_binding_gen.fetch_add(1, std::memory_order_relaxed);
         return;
     }
     if (i < 0 || i >= B_COUNT || code == int(SDL_SCANCODE_LALT)) return;
-    for (int k = 0; k < B_COUNT; k++)
-        if (k != i && code > 0 && g_bind[k] == code) {
-            g_bind[k] = g_bind[i];
-            g_bind_custom[k] = true;
-            settings::set_string(std::string("bind_") + kBindings[k].key, code_name(g_bind[k]));
-        }
-    g_bind[i] = code;
-    g_bind_custom[i] = true;
-    settings::set_string(std::string("bind_") + kBindings[i].key, code_name(code));
+    std::vector<std::pair<std::string, std::string>> to_save;
+    {
+        std::lock_guard lk(g_bind_lock);
+        for (int k = 0; k < B_COUNT; k++)
+            if (k != i && code > 0 && g_bind[k] == code) {
+                g_bind[k] = g_bind[i];
+                g_bind_custom[k] = true;
+                to_save.emplace_back(std::string("bind_") + kBindings[k].key, code_name(g_bind[k]));
+            }
+        g_bind[i] = code;
+        g_bind_custom[i] = true;
+        to_save.emplace_back(std::string("bind_") + kBindings[i].key, code_name(code));
+    }
+    for (const auto& [k, v] : to_save) settings::set_string(k, v);
+    g_binding_gen.fetch_add(1, std::memory_order_relaxed);
 }
 void reset_bindings() {
     settings::erase_prefix("bind_");
     const ControlPreset p = g_preset.load();
-    for (int i = 0; i < B_COUNT; i++) {
-        g_bind_custom[i] = false;
-        g_bind[i] = kb_default_code(p, i);
+    {
+        std::lock_guard lk(g_bind_lock);
+        for (int i = 0; i < B_COUNT; i++) {
+            g_bind_custom[i] = false;
+            g_bind[i] = kb_default_code(p, i);
+        }
     }
+    g_binding_gen.fetch_add(1, std::memory_order_relaxed);
 }
 std::string code_name(int code) {
     if (code <= 0) return "-";

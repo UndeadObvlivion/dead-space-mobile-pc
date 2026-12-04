@@ -1,7 +1,9 @@
 #include "control_dispatch.h"
+#include "control_prompts.h"
 
 #include <array>
 #include <iostream>
+#include <map>
 #include <stdexcept>
 
 namespace {
@@ -325,6 +327,118 @@ void test_run_toggle_policy() {
     require(!input::resolve_run_requested(false, false, true, false), "neither hold nor toggle walks");
 }
 
+void test_dynamic_control_prompts() {
+    using input::ControlPreset;
+    using input::PromptBindings;
+    using input::SwipePromptContext;
+
+    auto make_bindings = [](ControlPreset preset, bool pad, std::string confirm,
+                            std::map<std::string, std::string> labels) {
+        return PromptBindings{
+            preset,
+            pad,
+            std::move(confirm),
+            [m = std::move(labels)](const char* action) -> std::string {
+                auto it = m.find(action);
+                return it == m.end() ? "?" : it->second;
+            },
+        };
+    };
+
+    const std::map<std::string, std::string> kb_modern_map = {
+        {"move_forward", "W"}, {"move_back", "S"}, {"move_left", "A"}, {"move_right", "D"},
+        {"run", "Left Shift"}, {"run_toggle", "CapsLock"}, {"aim", "RMB"}, {"fire", "LMB"},
+        {"interact", "E"}, {"kinesis", "F"}, {"reload", "R"}, {"stasis", "C"},
+        {"quick_turn", "Q"}, {"melee", "V"}, {"stomp", "Space"}, {"alt_fire", "X"},
+        {"jump", "Space"}, {"rig", "Tab"}, {"locator", "B"},
+    };
+    const auto kb_modern = make_bindings(ControlPreset::modern, false, "A", kb_modern_map);
+
+    std::string out;
+    // Context-aware SWIPE: stomp vs. slash vs. grapple struggle on keyboard.
+    require(input::format_prompt("SWIPE", kb_modern, SwipePromptContext::stomp, out) && out == "Press Space",
+            "Modern KB stomp arrow uses Space");
+    require(input::format_prompt("SWIPE", kb_modern, SwipePromptContext::slash, out) && out == "Press V",
+            "Modern KB slash arrow uses Melee (V)");
+    require(input::format_prompt("SWIPE", kb_modern, SwipePromptContext::struggle, out) && out == "Press V",
+            "Modern KB grapple struggle arrow uses Melee (V)");
+    require(input::format_prompt("TAP", kb_modern, SwipePromptContext::struggle, out) && out == "Tap V",
+            "Modern KB tap prompt uses Melee (V)");
+
+    // Context-aware SWIPE on Modern PlayStation controller: Stomp=R2, Slash=R1, Struggle=Cross.
+    const std::map<std::string, std::string> ps_modern_map = {
+        {"move_forward", "Left Stick"}, {"move_back", "Left Stick"}, {"move_left", "Left Stick"},
+        {"move_right", "Left Stick"}, {"run", "L3"}, {"run_toggle", "L3"}, {"aim", "L2"}, {"fire", "R2"},
+        {"interact", "Cross"}, {"kinesis", "Circle"}, {"reload", "Square"}, {"stasis", "Triangle"},
+        {"quick_turn", "D-pad Down"}, {"melee", "R1"}, {"stomp", "R2"}, {"alt_fire", "R1"},
+        {"jump", "R3"}, {"weapon_prev", "D-pad Left"}, {"weapon_next", "D-pad Right"},
+        {"rig", "Touchpad"}, {"locator", "D-pad Up"},
+    };
+    const auto ps_modern = make_bindings(ControlPreset::modern, true, "Cross", ps_modern_map);
+    require(input::format_prompt("SWIPE", ps_modern, SwipePromptContext::stomp, out) && out == "Press R2",
+            "Modern PS stomp arrow uses R2");
+    require(input::format_prompt("SWIPE", ps_modern, SwipePromptContext::slash, out) && out == "Press R1",
+            "Modern PS slash arrow uses R1");
+    require(input::format_prompt("SWIPE", ps_modern, SwipePromptContext::struggle, out) && out == "Press Cross",
+            "Modern PS grapple struggle arrow uses Cross");
+    require(input::format_prompt("TAP", ps_modern, SwipePromptContext::struggle, out) && out == "Tap Cross",
+            "Modern PS tap prompt uses Cross");
+    require(input::format_prompt("TAP_TO_CONTINUE", ps_modern, SwipePromptContext::struggle, out) &&
+                out == "Press Cross to continue",
+            "Modern PS continue prompt uses Cross");
+
+    // Live custom user rebinds immediately reflect in SWIPE and tutorial prompts.
+    auto kb_custom_map = kb_modern_map;
+    kb_custom_map["stomp"] = "Mouse 4";
+    kb_custom_map["melee"] = "G";
+    kb_custom_map["move_forward"] = "E";
+    kb_custom_map["move_left"] = "S";
+    kb_custom_map["move_back"] = "D";
+    kb_custom_map["move_right"] = "F";
+    kb_custom_map["run_toggle"] = "-";
+    const auto kb_custom = make_bindings(ControlPreset::modern, false, "A", kb_custom_map);
+    require(input::format_prompt("SWIPE", kb_custom, SwipePromptContext::stomp, out) && out == "Press Mouse 4",
+            "Custom Stomp rebind appears on stomp arrow");
+    require(input::format_prompt("SWIPE", kb_custom, SwipePromptContext::slash, out) && out == "Press G",
+            "Custom Melee rebind appears on slash arrow");
+    require(input::format_prompt("TUTORIAL_STOMP_TEXT", kb_custom, SwipePromptContext::struggle, out) &&
+                out.find("press Mouse 4") != std::string::npos,
+            "Custom Stomp rebind appears in stomp tutorial");
+    require(input::format_prompt("TUTORIAL_MOVE_TEXT", kb_custom, SwipePromptContext::struggle, out) &&
+                out.find("ESDF") != std::string::npos && out.find("or press") == std::string::npos,
+            "Custom ESDF movement and unbound run toggle format cleanly");
+
+    // Classic preset wording differences (e.g. Kinesis uses Interact, Stasis mentions aiming).
+    const auto kb_classic = make_bindings(ControlPreset::classic, false, "A", kb_modern_map);
+    require(input::format_prompt("TUTORIAL_KINESIS_TEXT", kb_classic, SwipePromptContext::struggle, out) &&
+                out.find("Press E to grab") != std::string::npos,
+            "Classic Kinesis prompt uses Interact binding");
+    require(input::format_prompt("TUTORIAL_STASIS_TEXT", kb_classic, SwipePromptContext::struggle, out) &&
+                out.find("While aiming, press C") != std::string::npos,
+            "Classic Stasis prompt notes aiming requirement");
+
+    // Every registered prompt ID formats non-empty; non-prompt IDs are rejected.
+    require(!input::is_prompt_id("SUBTITLE_01") && !input::format_prompt("SUBTITLE_01", kb_modern, SwipePromptContext::struggle, out),
+            "Non-prompt string IDs are untouched");
+    for (std::string_view id : input::kPromptIds) {
+        out.clear();
+        require(input::format_prompt(id, kb_modern, SwipePromptContext::struggle, out) && !out.empty(),
+                "Every known prompt ID formats for keyboard");
+        out.clear();
+        require(input::format_prompt(id, ps_modern, SwipePromptContext::stomp, out) && !out.empty(),
+                "Every known prompt ID formats for controller");
+    }
+
+    // UTF-8 -> UTF-16 BMP decoding (ASCII, accented keys, truncation, malformed bytes).
+    std::vector<uint16_t> u16;
+    input::utf8_to_utf16("Press \xC3\x84", u16, 64);  // "Press Ä"
+    require(u16.size() == 7 && u16[0] == 'P' && u16[6] == 0x00C4, "UTF-8 accented key name decodes to UTF-16");
+    input::utf8_to_utf16("abcdef", u16, 4);
+    require(u16.size() == 4 && u16[3] == 'd', "UTF-16 conversion respects max unit cap");
+    input::utf8_to_utf16("a\xFF" "b", u16, 16);
+    require(u16.size() == 3 && u16[1] == '?', "Malformed UTF-8 byte becomes '?'");
+}
+
 }  // namespace
 
 int main() {
@@ -336,7 +450,8 @@ int main() {
         test_presets_and_classic_compatibility();
         test_playstation_support_and_capabilities();
         test_run_toggle_policy();
-        std::cout << "Control dispatch, preset, PlayStation, run toggle and weapon cycling tests passed; no game executed\n";
+        test_dynamic_control_prompts();
+        std::cout << "Control dispatch, prompts, preset, PlayStation, run toggle and weapon cycling tests passed; no game executed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

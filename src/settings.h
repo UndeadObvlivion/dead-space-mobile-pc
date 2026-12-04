@@ -13,5 +13,7 @@ void set_string(const std::string& key, const std::string& value);  // saves imm
 // Stores a resolved default in memory without eagerly creating the settings file;
 // if the file was already written during this session, flushes it immediately.
 void seed_string(const std::string& key, const std::string& value);
+void seed_int(const std::string& key, int value);
+void erase_key(const std::string& key);        // removes a single key if present and saves immediately
 void erase_prefix(const std::string& prefix);  // removes matching keys and saves immediately
 }  // namespace settings

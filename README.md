@@ -86,12 +86,12 @@ progress on exit. Details: [save/load reliability](docs/SAVE_LOAD_RELIABILITY.md
 ## Controls
 
 Mouse and keyboard, or any controller SDL recognises (Xbox, PlayStation with PS4/PS5 health-reactive light
-bar, and PS3 prompts). Includes **Modern** (default on fresh installs) and **Classic Port** control
-presets, with main bindings configurable in Options > Controls / Controller.
+bar, and PS3 prompts). Bindings and optional **Combine Kinesis/Interact** (separate by default) are
+configurable in Options > Controls / Controller.
 
 See the [online player guide](https://dafioram.github.io/dead-space-mobile-pc/#controls) for full
 keyboard, mouse and controller bindings, or [docs/CONTROLS.md](docs/CONTROLS.md) for
-`port_settings.ini` options, Classic Port differences and input internals.
+`port_settings.ini` options and input internals.
 
 ## Common options
 
@@ -129,7 +129,7 @@ Rough order, not firm:
 ## More documentation
 
 - [Installation, saves and uninstalling](docs/INSTALL.md)
-- [Controls configuration, Classic Port preset and input internals](docs/CONTROLS.md)
+- [Controls configuration and input internals](docs/CONTROLS.md)
 - [Rendering: renderers, performance and Native effects](docs/RENDERING.md), [Native preparation](docs/NATIVE_PREPARATION.md)
 - [Texture packs and modding guide (PNG & HD KTX1)](docs/TEXTURE_PACKS.md)
 - [Debug views, console, command line and developer interface](docs/debug_menu.md)

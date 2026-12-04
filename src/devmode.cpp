@@ -463,7 +463,7 @@ void run(const std::string& line) {
                 auto approach = interact::approach_point(o, dist);
                 objs::teleport(pl, approach.stand);
                 face_point(pl, approach.target);
-                const bool combined = input::preset() == input::ControlPreset::classic;
+                const bool combined = input::combine_kinesis();
                 std::string pick = interact::pick_name(pl, input::world(), 0, combined);
                 bool hit = pick.find(fmt("%08x", o)) != std::string::npos;
                 objs::turn_by(pl, kPi);
@@ -591,8 +591,7 @@ void run(const std::string& line) {
         else input::set_interact_debug(on);
     } else if (c == "look") {  // what E would pick (no action)
         game_job([](u32 pl) {
-            out(interact::preview(pl, input::world(), input::free_look_yaw(),
-                                  input::preset() == input::ControlPreset::classic));
+            out(interact::preview(pl, input::world(), input::free_look_yaw(), input::combine_kinesis()));
         });
     } else if (c == "goto") {
         std::string cls = arg(1);

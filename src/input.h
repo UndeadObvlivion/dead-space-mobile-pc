@@ -47,16 +47,16 @@ bool controls_active();
 // Menus and interactive grapple/swarm sequences are excluded.
 bool blocks_gameplay_pointer();
 
-// ---- control presets & rebindable controls (used by the Options menu)
-ControlPreset preset();
-void set_preset(ControlPreset p);  // explicit user switch: persists control_preset and applies preset defaults
+// ---- rebindable controls & interact/kinesis option (used by the Options menu)
+bool combine_kinesis();
+void set_combine_kinesis(bool on);  // persists combine_kinesis and refreshes live prompts
 
 // An input code is 0 (unbound), an SDL scancode (1..511), or kMouseCode + SDL mouse button.
 constexpr int kMouseCode = 1000;
 struct Binding {
     const char* key;    // port_settings.ini key (bind_<key>) and menu id suffix
     const char* label;  // English menu label
-    int def;            // default code (Modern preset)
+    int def;            // default code
 };
 int binding_count();
 const Binding& binding(int i);
@@ -77,11 +77,11 @@ int pad_binding_count();
 void reset_pad_bindings();
 bool using_pad();  // the controller was the last device used (prompts follow it)
 PadFamily pad_family();  // active controller family (Xbox / PS4-PS5 / PS3)
-// What to press for an action ("interact", "fire", "melee"...): display name for the active preset/family.
+// What to press for an action ("interact", "fire", "melee"...): display name for the active device/family.
 std::string action_label(const std::string& key, bool pad);
-// Display label for a specific preset and controller family (for pre-built prompt string tables).
-std::string action_label_for(const std::string& key, bool pad, PadFamily family, ControlPreset p);
-// Monotonic counter incremented whenever bindings, preset, or controller capabilities change.
+// Display label for a specific controller family (for initial string-table fallback).
+std::string action_label_for(const std::string& key, bool pad, PadFamily family);
+// Monotonic counter incremented whenever bindings, combine_kinesis, or controller capabilities change.
 unsigned binding_generation();
 // Waits for the next key / mouse button press and binds it to action i (Esc cancels).
 void begin_capture(int i);

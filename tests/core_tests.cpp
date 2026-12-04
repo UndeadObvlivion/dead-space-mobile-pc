@@ -103,44 +103,70 @@ void test_settings(const fs::path& root) {
             "erase_prefix preserves unrelated keys on disk");
 
     // Fresh install seeding: must not eagerly create port_settings.ini, must persist
-    // control_preset=modern once any setting is written later, and must also flush
+    // combine_kinesis=0 once any setting is written later, and must also flush
     // immediately if an earlier startup write (e.g. --msaa 0) already created the file.
     auto fresh_late = root / "fresh_late.ini";
     settings::load(fresh_late.string());
     {
-        auto p = input::resolve_initial_preset(settings::loaded_from_file(), settings::get_string("control_preset", ""));
-        require(p == input::ControlPreset::modern, "fresh install starts on modern preset");
-        settings::seed_string("control_preset", input::preset_setting_name(p));
-        require(!fs::exists(fresh_late), "seed_string must not eagerly create absent settings file");
+        auto cfg = input::resolve_initial_controls(settings::loaded_from_file(),
+                                                   settings::get_string("control_preset", ""),
+                                                   settings::get_string("combine_kinesis", ""));
+        require(!cfg.combine_kinesis && !cfg.persist_migration, "fresh install starts with separate Interact/Kinesis");
+        settings::seed_int("combine_kinesis", cfg.combine_kinesis ? 1 : 0);
+        require(!fs::exists(fresh_late), "seed_int must not eagerly create absent settings file");
         settings::set_int("anisotropy", 1);
     }
     settings::load(fresh_late.string());
-    require(settings::loaded_from_file() &&
-                input::resolve_initial_preset(settings::loaded_from_file(), settings::get_string("control_preset", "")) ==
-                    input::ControlPreset::modern,
-            "fresh install keeps modern preset after saving an unrelated setting");
+    {
+        auto cfg = input::resolve_initial_controls(settings::loaded_from_file(),
+                                                   settings::get_string("control_preset", ""),
+                                                   settings::get_string("combine_kinesis", ""));
+        require(settings::loaded_from_file() && !cfg.combine_kinesis && !cfg.migrated_from_classic,
+                "fresh install keeps separate Interact/Kinesis after saving an unrelated setting");
+    }
 
     auto fresh_early = root / "fresh_early.ini";
     settings::load(fresh_early.string());
     settings::set_int("msaa", 0);  // e.g. --msaa 0 before input::install()
     {
-        auto p = input::resolve_initial_preset(settings::loaded_from_file(), settings::get_string("control_preset", ""));
-        require(p == input::ControlPreset::modern, "fresh install with early --msaa still resolves modern");
-        settings::seed_string("control_preset", input::preset_setting_name(p));
+        auto cfg = input::resolve_initial_controls(settings::loaded_from_file(),
+                                                   settings::get_string("control_preset", ""),
+                                                   settings::get_string("combine_kinesis", ""));
+        require(!cfg.combine_kinesis && !cfg.persist_migration,
+                "fresh install with early --msaa still resolves separate Interact/Kinesis");
+        settings::seed_int("combine_kinesis", cfg.combine_kinesis ? 1 : 0);
     }
     settings::load(fresh_early.string());
-    require(settings::loaded_from_file() &&
-                input::resolve_initial_preset(settings::loaded_from_file(), settings::get_string("control_preset", "")) ==
-                    input::ControlPreset::modern,
-            "fresh install keeps modern preset when an earlier startup write created port_settings.ini");
+    {
+        auto cfg = input::resolve_initial_controls(settings::loaded_from_file(),
+                                                   settings::get_string("control_preset", ""),
+                                                   settings::get_string("combine_kinesis", ""));
+        require(settings::loaded_from_file() && !cfg.combine_kinesis && !cfg.migrated_from_classic,
+                "fresh install keeps separate Interact/Kinesis when an earlier startup write created port_settings.ini");
+    }
 
-    // Pre-existing port_settings.ini without control_preset preserves Classic Port for upgrading users.
+    // Legacy pre-v1.3 INI or v1.3 Classic Port INI migrates once to combine_kinesis=1 and retires control_preset.
     auto legacy_path = root / "legacy.ini";
-    std::ofstream(legacy_path) << "msaa = 4\n";
+    std::ofstream(legacy_path) << "msaa = 4\ncontrol_preset = classic\n";
     settings::load(legacy_path.string());
-    require(input::resolve_initial_preset(settings::loaded_from_file(), settings::get_string("control_preset", "")) ==
-                input::ControlPreset::classic,
-            "pre-existing settings file without control_preset remains classic");
+    {
+        auto cfg = input::resolve_initial_controls(settings::loaded_from_file(),
+                                                   settings::get_string("control_preset", ""),
+                                                   settings::get_string("combine_kinesis", ""));
+        require(cfg.combine_kinesis && cfg.migrated_from_classic && cfg.persist_migration,
+                "legacy Classic Port INI migrates once to combine_kinesis=1");
+        settings::set_int("combine_kinesis", 1);
+        settings::erase_key("control_preset");
+    }
+    settings::load(legacy_path.string());
+    {
+        auto cfg = input::resolve_initial_controls(settings::loaded_from_file(),
+                                                   settings::get_string("control_preset", ""),
+                                                   settings::get_string("combine_kinesis", ""));
+        require(cfg.combine_kinesis && !cfg.migrated_from_classic && !cfg.persist_migration &&
+                    settings::get_string("control_preset", "").empty(),
+                "migrated INI preserves combine_kinesis=1 and clears obsolete control_preset");
+    }
 }
 
 void test_interaction_geometry() {

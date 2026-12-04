@@ -188,22 +188,8 @@ const Binding kBindings[B_COUNT] = {
 };
 int g_bind[B_COUNT];
 bool g_bind_custom[B_COUNT] = {};
-std::atomic<ControlPreset> g_preset{ControlPreset::modern};
+std::atomic<bool> g_combine_kinesis{false};
 std::atomic<int> g_capture{-1};  // action waiting for a key, or -1
-
-int kb_default_code(ControlPreset p, int b) {
-    if (p == ControlPreset::classic) {
-        switch (b) {
-        case B_RUN_TOGGLE: return 0;
-        case B_KINESIS: return 0;
-        case B_STASIS: return SDL_SCANCODE_F;
-        case B_STOMP: return SDL_SCANCODE_C;
-        case B_JUMP: return SDL_SCANCODE_SPACE;
-        default: break;
-        }
-    }
-    return kBindings[b].def;
-}
 
 const char* mouse_name(int button) {
     switch (button) {
@@ -292,21 +278,8 @@ const char* pad_name(int code) {
 }
 bool pad_code_down(int code) { return code >= kPadCode && code < kPadCode + 128 && g_pad_down[code - kPadCode]; }
 
-int pad_default_code(ControlPreset p, int i, PadFamily family, bool has_touchpad) {
-    if (i == P_RIG) return default_rig_pad_code(p, family, has_touchpad, kPadBack, kPadTouchpad);
-    if (p == ControlPreset::classic) {
-        switch (i) {
-        case P_STOMP: return kPadCode + SDL_CONTROLLER_BUTTON_RIGHTSHOULDER;
-        case P_MELEE: return 0;
-        case P_KINESIS: return 0;
-        case P_QUICK_TURN: return kPadCode + SDL_CONTROLLER_BUTTON_B;
-        case P_JUMP: return kPadCode + SDL_CONTROLLER_BUTTON_B;
-        case P_WEAPON_PREV: return 0;
-        case P_WEAPON_NEXT: return 0;
-        case P_LOCATOR: return kPadCode + SDL_CONTROLLER_BUTTON_RIGHTSTICK;
-        default: break;
-        }
-    }
+int pad_default_code(int i, PadFamily family, bool has_touchpad) {
+    if (i == P_RIG) return default_rig_pad_code(family, has_touchpad, kPadBack, kPadTouchpad);
     return kPad[i].b.def;
 }
 
@@ -325,13 +298,12 @@ int active_pad_code(int p) {
 }
 
 void refresh_pad_defaults() {
-    const ControlPreset p = g_preset.load();
     const PadFamily fam = g_pad_family.load();
     const bool tp = g_pad_has_touchpad.load();
     {
         std::lock_guard lk(g_bind_lock);
         for (int i = 0; i < P_COUNT; i++)
-            if (!g_padbind_custom[i]) g_padbind[i] = pad_default_code(p, i, fam, tp);
+            if (!g_padbind_custom[i]) g_padbind[i] = pad_default_code(i, fam, tp);
     }
     g_binding_gen.fetch_add(1, std::memory_order_relaxed);
 }
@@ -354,16 +326,27 @@ void refresh_pad_capabilities() {
 
 void load_bindings() {
     const std::string saved_preset = settings::get_string("control_preset", "");
-    const ControlPreset p = resolve_initial_preset(settings::loaded_from_file(), saved_preset);
-    g_preset = p;
-    if (saved_preset != "modern" && saved_preset != "classic")
-        settings::seed_string("control_preset", preset_setting_name(p));
-    LOGI("input: control preset=%s (settings_file=%d)", preset_setting_name(p), settings::loaded_from_file() ? 1 : 0);
+    const std::string saved_combine = settings::get_string("combine_kinesis", "");
+    const InitialControlConfig cfg =
+        resolve_initial_controls(settings::loaded_from_file(), saved_preset, saved_combine);
+    g_combine_kinesis.store(cfg.combine_kinesis, std::memory_order_relaxed);
+    if (cfg.persist_migration) {
+        settings::set_int("combine_kinesis", cfg.combine_kinesis ? 1 : 0);
+        settings::erase_key("control_preset");
+    } else if (saved_combine.empty()) {
+        settings::seed_int("combine_kinesis", cfg.combine_kinesis ? 1 : 0);
+    }
+    if (cfg.migrated_from_classic) {
+        LOGI("input: migrated legacy Classic Port settings (combine_kinesis=1; custom bindings preserved)");
+    } else {
+        LOGI("input: combine_kinesis=%d (settings_file=%d)", cfg.combine_kinesis ? 1 : 0,
+             settings::loaded_from_file() ? 1 : 0);
+    }
     {
         std::lock_guard lk(g_bind_lock);
         for (int i = 0; i < B_COUNT; i++) {
             const std::string saved = settings::get_string(std::string("bind_") + kBindings[i].key, "");
-            const auto resolved = resolve_loaded_binding(saved, code_from_name(saved), kb_default_code(p, i));
+            const auto resolved = resolve_loaded_binding(saved, code_from_name(saved), kBindings[i].def);
             g_bind_custom[i] = resolved.custom;
             g_bind[i] = resolved.code;
         }
@@ -371,7 +354,7 @@ void load_bindings() {
         const bool tp = g_pad_has_touchpad.load();
         for (int i = 0; i < P_COUNT; i++) {
             const std::string saved = settings::get_string(std::string("padbind_") + kPad[i].b.key, "");
-            const auto resolved = resolve_loaded_binding(saved, pad_code_from_name(saved), pad_default_code(p, i, fam, tp));
+            const auto resolved = resolve_loaded_binding(saved, pad_code_from_name(saved), pad_default_code(i, fam, tp));
             g_padbind_custom[i] = resolved.custom;
             g_padbind[i] = resolved.code;
         }
@@ -924,7 +907,7 @@ void on_player_update(cpu::Ctx& c) {
             send_action(fn_player_event, player, ActionEventId::tap_fire);
             break;
         case EV_INTERACT: {
-            const bool combined = g_preset.load() == ControlPreset::classic;
+            const bool combined = g_combine_kinesis.load(std::memory_order_relaxed);
             float look = g_free_yaw;  // where the camera looks, before the player turns to it
             if (e.a == 1) {           // F9: report only
                 std::string r = interact::preview(player, g_world, look, combined);
@@ -974,7 +957,7 @@ void on_player_update(cpu::Ctx& c) {
         return;
     }
     if (g_interact_debug && !g_paused)
-        interact::draw_debug(player, g_world, g_free_yaw, g_preset.load() == ControlPreset::classic);
+        interact::draw_debug(player, g_world, g_free_yaw, g_combine_kinesis.load(std::memory_order_relaxed));
     if (!g_paused) debugview::draw(player, g_world);
     if (g_player_tick % 30 == 0) interact::repair_objective_panel(g_world);
     if (g_player_tick % kLimbSweepEveryTicks == kLimbSweepPhase) limb_cleanup::sweep(g_world, player);
@@ -1190,31 +1173,12 @@ bool mouse_smoothing() { return settings::get_int("mouse_smoothing", 0) != 0; }
 
 void set_trace(bool on) { g_trace = on; }
 
-ControlPreset preset() { return g_preset.load(); }
-void set_preset(ControlPreset p) {
-    g_preset = p;
-    g_run_toggle = false;
-    g_pending_fire = 0;
-    g_rmb = false;
-    g_lmb = false;
-    settings::erase_prefix("bind_");
-    settings::erase_prefix("padbind_");
-    settings::set_string("control_preset", preset_setting_name(p));
-    {
-        std::lock_guard lk(g_bind_lock);
-        for (int i = 0; i < B_COUNT; i++) {
-            g_bind_custom[i] = false;
-            g_bind[i] = kb_default_code(p, i);
-        }
-        const PadFamily fam = g_pad_family.load();
-        const bool tp = g_pad_has_touchpad.load();
-        for (int i = 0; i < P_COUNT; i++) {
-            g_padbind_custom[i] = false;
-            g_padbind[i] = pad_default_code(p, i, fam, tp);
-        }
-    }
+bool combine_kinesis() { return g_combine_kinesis.load(std::memory_order_relaxed); }
+void set_combine_kinesis(bool on) {
+    g_combine_kinesis.store(on, std::memory_order_relaxed);
+    settings::set_int("combine_kinesis", on ? 1 : 0);
     g_binding_gen.fetch_add(1, std::memory_order_relaxed);
-    LOGI("input: switched control preset to %s", preset_setting_name(p));
+    LOGI("input: combine_kinesis=%d", on ? 1 : 0);
 }
 
 int binding_count() { return B_COUNT; }
@@ -1226,30 +1190,26 @@ const Binding& binding(int i) { return i >= kPadBindBase ? kPad[i - kPadBindBase
 int binding_code(int i) { return i >= kPadBindBase ? active_pad_code(i - kPadBindBase) : g_bind[i]; }
 void reset_pad_bindings() {
     settings::erase_prefix("padbind_");
-    const ControlPreset p = g_preset.load();
     const PadFamily fam = g_pad_family.load();
     const bool tp = g_pad_has_touchpad.load();
     {
         std::lock_guard lk(g_bind_lock);
         for (int i = 0; i < P_COUNT; i++) {
             g_padbind_custom[i] = false;
-            g_padbind[i] = pad_default_code(p, i, fam, tp);
+            g_padbind[i] = pad_default_code(i, fam, tp);
         }
     }
     g_binding_gen.fetch_add(1, std::memory_order_relaxed);
 }
-std::string action_label_for(const std::string& key, bool pad, PadFamily family, ControlPreset p) {
+std::string action_label_for(const std::string& key, bool pad, PadFamily family) {
     if (pad) {
         if (key.rfind("move_", 0) == 0) return "Left Stick";
-        const std::string lookup = (p == ControlPreset::classic && key == "melee") ? "fire" : key;
         const bool has_tp = (family == PadFamily::playstation) &&
                             ((g_pad && g_pad_family.load() == PadFamily::playstation) ? g_pad_has_touchpad.load() : true);
         std::lock_guard lk(g_bind_lock);
         for (int i = 0; i < P_COUNT; i++) {
-            if (lookup != kPad[i].b.key) continue;
-            int code = (p == g_preset.load() && g_padbind_custom[i])
-                           ? g_padbind[i]
-                           : pad_default_code(p, i, family, has_tp);
+            if (key != kPad[i].b.key) continue;
+            int code = g_padbind_custom[i] ? g_padbind[i] : pad_default_code(i, family, has_tp);
             if (i == P_RIG) code = effective_pad_code(code, kPadBack, kPadTouchpad, has_tp);
             return display_code_name(code, family);
         }
@@ -1258,13 +1218,13 @@ std::string action_label_for(const std::string& key, bool pad, PadFamily family,
     std::lock_guard lk(g_bind_lock);
     for (int i = 0; i < B_COUNT; i++) {
         if (key != kBindings[i].key) continue;
-        int code = (p == g_preset.load() && g_bind_custom[i]) ? g_bind[i] : kb_default_code(p, i);
+        int code = g_bind_custom[i] ? g_bind[i] : kBindings[i].def;
         return display_code_name(code, family);
     }
     return "?";
 }
 std::string action_label(const std::string& key, bool pad) {
-    return action_label_for(key, pad, g_pad_family.load(), g_preset.load());
+    return action_label_for(key, pad, g_pad_family.load());
 }
 void set_binding(int i, int code) {
     if (i >= kPadBindBase) {  // controller: buttons may be shared (the action taken depends on aiming)
@@ -1298,12 +1258,11 @@ void set_binding(int i, int code) {
 }
 void reset_bindings() {
     settings::erase_prefix("bind_");
-    const ControlPreset p = g_preset.load();
     {
         std::lock_guard lk(g_bind_lock);
         for (int i = 0; i < B_COUNT; i++) {
             g_bind_custom[i] = false;
-            g_bind[i] = kb_default_code(p, i);
+            g_bind[i] = kBindings[i].def;
         }
     }
     g_binding_gen.fetch_add(1, std::memory_order_relaxed);
@@ -1467,7 +1426,6 @@ void emit_dispatch(DispatchResult r) {
 // Press / release of a bound input during gameplay.
 void press_action(int b) {
     const ActionState st = current_action_state();
-    const ControlPreset p = g_preset.load();
     switch (b) {
     case B_RUN_TOGGLE:
         g_run_toggle = !g_run_toggle;
@@ -1498,10 +1456,10 @@ void press_action(int b) {
         g_pending_fire = 0;
         action(ActionEventId::quick_turn);
         break;
-    case B_MELEE: emit_dispatch(resolve_keyboard_melee(st, p)); break;
-    case B_STOMP: emit_dispatch(resolve_keyboard_stomp(st, p)); break;
-    case B_ALT_FIRE: emit_dispatch(resolve_mode_switch(st, p)); break;  // switch fire mode (raised only in Modern)
-    case B_JUMP: action(ActionEventId::zero_g_jump); break;            // zero-G jump
+    case B_MELEE: emit_dispatch(resolve_keyboard_melee(st)); break;
+    case B_STOMP: emit_dispatch(resolve_keyboard_stomp(st)); break;
+    case B_ALT_FIRE: emit_dispatch(resolve_mode_switch(st)); break;  // switch fire mode (raised only)
+    case B_JUMP: action(ActionEventId::zero_g_jump); break;          // zero-G jump
     case B_RIG: push({EV_HUD, 0, 0, 0, 0, "BTN_RIG"}); break;
     case B_LOCATOR: push({EV_LOCATOR}); break;
     default: break;  // movement and run are polled each frame
@@ -1635,12 +1593,9 @@ void pad_button(int code, bool down) {
         return;
     }
     const ActionState st = current_action_state();
-    const ControlPreset preset_now = g_preset.load();
     PadCombatFlags combat{};
-    bool bound = false;
     for (int p = 0; p < P_COUNT; p++) {
         if (active_pad_code(p) != code) continue;
-        bound = true;
         const Bind act = kPad[p].act;
         if (!down) {
             if (act == B_AIM || act == B_FIRE) release_action(act);
@@ -1659,8 +1614,6 @@ void pad_button(int code, bool down) {
             continue;
         }
         if (act == B_RUN) continue;
-        if (act == B_QUICK_TURN && !pad_quick_turn_allowed(st.aiming(), preset_now)) continue;
-        if (act == B_JUMP && !pad_jump_allowed(st.aiming(), preset_now)) continue;
         if (act == B_FIRE) {
             g_lmb = true;
             combat.fire = true;
@@ -1680,12 +1633,7 @@ void pad_button(int code, bool down) {
         }
         press_action(act);
     }
-    if (down) emit_dispatch(resolve_pad_combat(combat, st, preset_now, g_grab_state != kGrabStateNone));
-    if (bound || !down || preset_now != ControlPreset::classic) return;
-    // Classic Port D-pad fallback: the four weapons when D-pad is unbound
-    int w = b == SDL_CONTROLLER_BUTTON_DPAD_UP ? 0 : b == SDL_CONTROLLER_BUTTON_DPAD_RIGHT ? 1
-            : b == SDL_CONTROLLER_BUTTON_DPAD_DOWN ? 2 : b == SDL_CONTROLLER_BUTTON_DPAD_LEFT ? 3 : -1;
-    if (w >= 0) push({EV_WEAPON, w});
+    if (down) emit_dispatch(resolve_pad_combat(combat, st, g_grab_state != kGrabStateNone));
 }
 
 void open_fallback_controller(SDL_JoystickID exclude_id) {

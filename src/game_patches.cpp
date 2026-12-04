@@ -89,16 +89,16 @@ const std::vector<PortRow>& port_rows() {
                                   {"VSYNC", "V-Sync", false, -1, kPageGraphics, 0},
                                   {"FPS_LIMIT", "Frame Rate Limit", false, -1, kPageGraphics, 0},
                                   {"SHOW_FPS", "Show FPS", false, -1, kPageGraphics, 0},
-                                  {"PRESET", "Control Preset", false, -1, kPageControls, 0},
                                   {"MOUSE_SENS", "Mouse Sensitivity", true, -1, kPageControls, 0},
                                   {"SMOOTHING", "Mouse Smoothing", false, -1, kPageControls, 0},
-                                  {"FREE_LOOK", "Free Look (Standing)", false, -1, kPageControls, 0}};
+                                  {"FREE_LOOK", "Free Look (Standing)", false, -1, kPageControls, 0},
+                                  {"COMBINE_KINESIS", "Combine Kinesis/Interact", false, -1, kPageControls, 0}};
         for (int i = 0; i < input::binding_count(); i++)
             r.push_back({"BIND_" + std::to_string(i), input::binding(i).label, false, i, kPageControls, 0});
         r.push_back({"RESET_BINDS", "Reset Controls", false, -1, kPageControls, 0});
-        // controller page: preset, stick sensitivity, one row per remappable button, reset
-        r.push_back({"PAD_PRESET", "Control Preset", false, -1, kPageController, 0});
+        // controller page: stick sensitivity, combined kinesis/interact toggle, remappable buttons, reset
         r.push_back({"PAD_SENS", "Stick Sensitivity", true, -1, kPageController, 0});
+        r.push_back({"PAD_COMBINE_KINESIS", "Combine Kinesis/Interact", false, -1, kPageController, 0});
         for (int i = 0; i < input::pad_binding_count(); i++)
             r.push_back({"PADBIND_" + std::to_string(i), input::binding(input::kPadBindBase + i).label, false, input::kPadBindBase + i, kPageController, 0});
         r.push_back({"PAD_RESET", "Reset Controller", false, -1, kPageController, 0});
@@ -462,15 +462,14 @@ bool patch_strings(sbin::Database& db, const Lang& lang) {
         };
         // English: rewrite the base touch instructions as a fallback; live lookups are
         // formatted dynamically in on_get_string() to reflect custom bindings, active device,
-        // controller family, preset, and stomp-vs-slash-vs-grapple swipe context.
+        // controller family, combine_kinesis, and stomp-vs-slash-vs-grapple swipe context.
         if (std::string(lang.dir) == "en-us") {
-            const input::ControlPreset initial_preset = input::preset();
             const input::PromptBindings base_bindings{
-                initial_preset,
+                input::combine_kinesis(),
                 false,
                 input::display_code_name(input::kPadCode + SDL_CONTROLLER_BUTTON_A, input::PadFamily::xbox),
-                [initial_preset](const char* action) {
-                    return input::action_label_for(action, false, input::PadFamily::xbox, initial_preset);
+                [](const char* action) {
+                    return input::action_label_for(action, false, input::PadFamily::xbox);
                 },
             };
             int base_changed = 0;
@@ -501,8 +500,6 @@ bool patch_strings(sbin::Database& db, const Lang& lang) {
                     add(key_text_id(code, fam), input::display_code_name(code, fam));
             }
         }
-        add("PORT_CLASSIC", "Classic Port");
-        add("PORT_MODERN", "Modern");
         add("PORT_PRESS_KEY", "Press...");
         add("PORT_DASH", "-");
         add("PORT_RESET", "Reset");
@@ -538,7 +535,7 @@ void on_render_hud_swipe(cpu::Ctx&) {
 }
 
 // Dynamic English prompt resolution reflecting live custom bindings, active device/family,
-// control preset, and stomp-vs-slash-vs-grapple swipe context.
+// combine_kinesis, and stomp-vs-slash-vs-grapple swipe context.
 void on_get_string(cpu::Ctx& c) {
     if (!g_pad_text_active.load(std::memory_order_relaxed) || !fn_wstring_assign) return;
     const u32 ws = c.reg(1), out = c.reg(2);
@@ -559,7 +556,7 @@ void on_get_string(cpu::Ctx& c) {
     const bool pad = input::using_pad();
     const input::PadFamily family = input::pad_family();
     const input::PromptBindings live{
-        input::preset(),
+        input::combine_kinesis(),
         pad,
         input::display_code_name(input::kPadCode + SDL_CONTROLLER_BUTTON_A, family),
         [pad](const char* action) { return input::action_label(action, pad); },
@@ -578,7 +575,7 @@ void on_get_string(cpu::Ctx& c) {
 }
 
 // The tutorial box keeps the text it was given when it opened. Its last title / text ids are remembered,
-// and when the device, controller family, preset, or bindings change, the box is given them again at once.
+// and when the device, controller family, or bindings/options change, the box is given them again at once.
 u32 g_tut = 0, g_tut_vt = 0, fn_set_tut = 0;
 std::string g_tut_title, g_tut_text;
 std::string read_wstring(u32 ws) {
@@ -599,8 +596,7 @@ void on_set_tutorial_text(cpu::Ctx& c) {
 void refresh_tutorial_text() {
     static int last_state = -1;
     static unsigned last_gen = 0;
-    const int state = (input::using_pad() ? 1 : 0) | (int(input::pad_family()) << 1) |
-                      ((input::preset() == input::ControlPreset::modern ? 1 : 0) << 3);
+    const int state = (input::using_pad() ? 1 : 0) | (int(input::pad_family()) << 1);
     const unsigned gen = input::binding_generation();
     if (state == last_state && gen == last_gen) return;
     const bool first = last_state < 0;
@@ -692,11 +688,11 @@ void show_binding(PortWidget& pw, int bind) {
     pw.code = code;
 }
 
-void sync_preset_widgets() {
-    const int idx = input::preset() == input::ControlPreset::modern ? 1 : 0;
+void sync_combine_kinesis_widgets() {
+    const int idx = input::combine_kinesis() ? 1 : 0;
     for (size_t i = 0; i < port_rows().size() && i < g_port.size(); i++) {
         auto& r = port_rows()[i];
-        if ((r.key == "PRESET" || r.key == "PAD_PRESET") && g_port[i].w) {
+        if ((r.key == "COMBINE_KINESIS" || r.key == "PAD_COMBINE_KINESIS") && g_port[i].w) {
             select(g_port[i].w, idx);
             g_port[i].shown = idx;
         }
@@ -704,7 +700,7 @@ void sync_preset_widgets() {
 }
 
 input::PadFamily g_panel_pad_family = input::PadFamily::xbox;
-input::ControlPreset g_panel_preset = input::ControlPreset::modern;
+bool g_panel_combine_kinesis = false;
 
 int mouse_sens() { return std::clamp(settings::get_int("mouse_sensitivity", 100), kSensMin, kSensMax); }
 
@@ -731,7 +727,7 @@ void on_panel_init(cpu::Ctx& c) {
     g_selector = sel;
     g_shown_index = idx;
     g_panel_pad_family = input::pad_family();
-    g_panel_preset = input::preset();
+    g_panel_combine_kinesis = input::combine_kinesis();
 
     // port rows
     g_port.assign(port_rows().size(), {});
@@ -740,9 +736,9 @@ void on_panel_init(cpu::Ctx& c) {
         auto& pw = g_port[i];
         pw.w = add_widget(panel, r.slider ? fn_add_slider : fn_add_toggle, "BTN_PORT_" + r.key);
         if (!pw.w) continue;
-        if (r.key == "PRESET" || r.key == "PAD_PRESET") {
-            set_options(pw.w, {"PORT_CLASSIC", "PORT_MODERN"});
-            pw.shown = input::preset() == input::ControlPreset::modern ? 1 : 0;
+        if (r.key == "COMBINE_KINESIS" || r.key == "PAD_COMBINE_KINESIS") {
+            set_options(pw.w, {"NO", "YES"});
+            pw.shown = input::combine_kinesis() ? 1 : 0;
             select(pw.w, pw.shown);
         } else if (r.key == "PAD_SENS") {
             pw.shown = std::clamp(settings::get_int("pad_sensitivity", 100), kSensMin, kSensMax);
@@ -832,11 +828,11 @@ void poll_port_rows() {
     g_was_capturing = capturing;
     // Controller hotplug can change button labels (Xbox vs PlayStation/PS3) or effective RIG button.
     const input::PadFamily cur_fam = input::pad_family();
-    const input::ControlPreset cur_preset = input::preset();
-    if (cur_fam != g_panel_pad_family || cur_preset != g_panel_preset) {
+    const bool cur_combine = input::combine_kinesis();
+    if (cur_fam != g_panel_pad_family || cur_combine != g_panel_combine_kinesis) {
         g_panel_pad_family = cur_fam;
-        g_panel_preset = cur_preset;
-        sync_preset_widgets();
+        g_panel_combine_kinesis = cur_combine;
+        sync_combine_kinesis_widgets();
         if (!capturing) refresh_bindings();
     }
     for (size_t i = 0; i < port_rows().size(); i++) {
@@ -861,12 +857,11 @@ void poll_port_rows() {
         int idx = selected(pw.w);
         if (idx == pw.shown) continue;
         pw.shown = idx;
-        if (r.key == "PRESET" || r.key == "PAD_PRESET") {
-            const input::ControlPreset next = idx == 1 ? input::ControlPreset::modern : input::ControlPreset::classic;
-            input::set_preset(next);
-            g_panel_preset = next;
-            sync_preset_widgets();
-            refresh_bindings();
+        if (r.key == "COMBINE_KINESIS" || r.key == "PAD_COMBINE_KINESIS") {
+            const bool next = idx != 0;
+            input::set_combine_kinesis(next);
+            g_panel_combine_kinesis = next;
+            sync_combine_kinesis_widgets();
             refresh_tutorial_text();
         } else if (r.key == "SMOOTHING") {
             settings::set_int("mouse_smoothing", idx ? 1 : 0);

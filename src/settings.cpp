@@ -108,6 +108,19 @@ void seed_string(const std::string& key, const std::string& value) {
     if (should_save) save();
 }
 
+void seed_int(const std::string& key, int value) {
+    seed_string(key, std::to_string(value));
+}
+
+void erase_key(const std::string& key) {
+    bool erased = false;
+    {
+        std::lock_guard lk(g_lock);
+        erased = g_values.erase(key) > 0;
+    }
+    if (erased) save();
+}
+
 void erase_prefix(const std::string& prefix) {
     {
         std::lock_guard lk(g_lock);

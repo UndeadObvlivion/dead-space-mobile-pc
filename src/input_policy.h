@@ -12,6 +12,49 @@ inline bool gameplay_input_allowed(bool current_player, bool alive, bool paused,
 // Names describe the recovered behaviour, not original enum spellings.
 enum class HudInputRoute { player = 0, grapple = 1, object = 2, hidden = 3 };
 
+// Mirrors native GameObjectPlayable::State (player + 0x210).
+// Names describe the recovered behaviour, not original enum spellings.
+enum class PlayableState : int {
+    normal = 0,
+    idle_frozen = 1,          // doIdleFrozen (boss camera handoff)
+    grapple = 9,              // startGrapple
+    grapple_swarm = 10,       // onGrappleSwarmEvent
+    dementia_shake_off = 12,  // doDementiaShakeOff
+    telekinesis = 18,         // 0x12 (carrying object)
+    bench_store_first = 19,   // enterBench / enterStore
+    bench_store_last = 24,    // exitRigUpgrade (animation callbacks advance 20..23)
+    climb_onto_tram = 27,     // doClimbOntoTram
+    generic_anim = 29,        // doGenericAnim
+    weapon_collect = 30,      // doWeaponCollect
+};
+
+// Mirrors native GameObjectPlayable::GrappleState (player + 0x37c).
+// Names describe the recovered behaviour, not original enum spellings.
+enum class GrappleState : int {
+    none = -1,
+    slasher_intro = 0,       // align + intro anims before swipe prompt
+    slasher_swipe_a = 1,     // first swipe prompt (emulateGrappleGestureEvent(1))
+    slasher_fail = 2,
+    slasher_break_free = 3,
+    lurker_intro = 4,
+    lurker_tap = 5,          // tap struggle (onGrappleEvent pointer press)
+    lurker_fail = 6,
+    swipe_b = 7,             // second swipe prompt (emulateGrappleGestureEvent(0))
+    fail_b = 8,
+    break_free_b = 9,
+    count = 10,              // active prompt/transition phases satisfy > slasher_intro && < count
+};
+
+// Port-side return codes for input::grab(): 0 = free, 1..9 = active GrappleState,
+// kGrabStateSwarmAttached = swarms attached when no grapple phase is active.
+constexpr int kGrabStateNone = 0;
+constexpr int kGrabStateSwarmAttached = 100;
+
+inline bool grapple_phase_active(int grapple_state) {
+    return grapple_state > int(GrappleState::slasher_intro) &&
+           grapple_state < int(GrappleState::count);
+}
+
 inline bool recent_cinematic(bool present, std::uint32_t now, std::uint32_t updated) {
     return present && now - updated < 200;
 }
@@ -24,7 +67,8 @@ inline bool hud_routes_player_input(int route, bool hidden_passthrough) {
 inline bool bench_store_sequence(int player_state) {
     // enterBench/enterStore -> 19; exitBenchOrStore -> 21; upgradeRig -> 22;
     // exitRigUpgrade -> 24. Animation callbacks advance through 20 and 23.
-    return player_state >= 19 && player_state <= 24;
+    return player_state >= int(PlayableState::bench_store_first) &&
+           player_state <= int(PlayableState::bench_store_last);
 }
 
 inline bool full_player_freeze(unsigned freeze_flags) {
@@ -33,25 +77,33 @@ inline bool full_player_freeze(unsigned freeze_flags) {
 }
 
 inline bool interactive_scripted_input(bool cinematic, int player_state, int hud_route, bool grabbed) {
-    // isGrappling(false) recognises states 9/10, including handoff frames before
-    // a gesture phase is recorded. doDementiaShakeOff selects interactive state 12.
+    // isGrappling(false) recognises grapple/grapple_swarm, including handoff frames before
+    // a gesture phase is recorded. doDementiaShakeOff selects interactive dementia_shake_off.
     // An object-owned UI must keep its pointer despite a frozen player body.
     // Cinematics also use objectGetInput: route 2 alone is not an exemption for
     // a live movie or an explicit tram/generic/collection animation. Bench/store
     // UI remains interactive independently of a recent camera observation.
     const bool object_input = hud_route == int(HudInputRoute::object) &&
                               (bench_store_sequence(player_state) ||
-                               (!cinematic && player_state != 27 && player_state != 29 && player_state != 30));
+                               (!cinematic &&
+                                player_state != int(PlayableState::climb_onto_tram) &&
+                                player_state != int(PlayableState::generic_anim) &&
+                                player_state != int(PlayableState::weapon_collect)));
     return grabbed || hud_route == int(HudInputRoute::grapple) ||
-           player_state == 9 || player_state == 10 || player_state == 12 || object_input;
+           player_state == int(PlayableState::grapple) ||
+           player_state == int(PlayableState::grapple_swarm) ||
+           player_state == int(PlayableState::dementia_shake_off) || object_input;
 }
 
 inline bool scripted_player_sequence(int player_state, unsigned freeze_flags) {
-    // Recovered native entry points: doIdleFrozen -> 1 (boss camera handoff),
-    // doClimbOntoTram -> 27, doGenericAnim -> 29, doWeaponCollect -> 30.
+    // Recovered native entry points: doIdleFrozen -> idle_frozen (boss camera handoff),
+    // doClimbOntoTram -> climb_onto_tram, doGenericAnim -> generic_anim,
+    // doWeaponCollect -> weapon_collect.
     // Do not infer a movie from every temporary combat animation or camera mode.
-    return player_state == 1 || bench_store_sequence(player_state) || player_state == 27 ||
-           player_state == 29 || player_state == 30 || full_player_freeze(freeze_flags);
+    return player_state == int(PlayableState::idle_frozen) || bench_store_sequence(player_state) ||
+           player_state == int(PlayableState::climb_onto_tram) ||
+           player_state == int(PlayableState::generic_anim) ||
+           player_state == int(PlayableState::weapon_collect) || full_player_freeze(freeze_flags);
 }
 
 inline bool noninteractive_scripted_input(bool cinematic, int player_state, int hud_route,
@@ -86,7 +138,9 @@ inline bool movement_release_allowed(bool current_player, bool alive, bool can_c
     // movement. Grapple/swarm/shake-off and native freezes still own their motion.
     return current_player && alive && can_change_position && !grabbed &&
            hud_route != int(HudInputRoute::grapple) &&
-           player_state != 9 && player_state != 10 && player_state != 12;
+           player_state != int(PlayableState::grapple) &&
+           player_state != int(PlayableState::grapple_swarm) &&
+           player_state != int(PlayableState::dementia_shake_off);
 }
 
 inline bool free_look_input_allowed(bool owned, bool can_change_facing) {

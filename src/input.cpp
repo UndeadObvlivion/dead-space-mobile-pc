@@ -71,7 +71,31 @@ std::atomic<u32> g_player_tick{0};
 // for them often: 6 ticks is about 0.1 s. The phase keeps the sweep off the ticks used by repair_objective_panel (% 30 == 0).
 constexpr int kLimbSweepEveryTicks = 6, kLimbSweepPhase = 3;
 std::atomic<bool> g_aiming{false}, g_paused{true};
-std::atomic<int> g_state{0};
+std::atomic<int> g_state{int(PlayableState::normal)};
+
+// Native GameObject / AnimPlayer3D layout
+constexpr u32 kObjFlagsOffset = 0x48;
+constexpr u32 kObjModelOffset = 0x4c;
+constexpr u32 kModelAnimPlayerOffset = 0x18;
+constexpr u32 kAnimFlagsOffset = 0x2c;
+constexpr u32 kAnimFlagAnimating = 0x2;       // AnimPlayer3D::setAnimating
+constexpr u32 kVtableGetPosOffset = 0xc4;     // GameObject::getPos()
+constexpr u32 kVtableIsAliveOffset = 0x110;   // GameObject::isAlive()
+
+// Native GameObjectPlayable state & grapple layout
+constexpr u32 kPlayerPitchOffset = 0x1b8;
+constexpr u32 kPlayerStateOffset = 0x210;
+constexpr u32 kGrappleStateOffset = 0x37c;
+constexpr u32 kGrappleStateTimeMsOffset = 0x380;
+constexpr u32 kGrappleNecromorphOffset = 0x384;
+constexpr u32 kGrappleSwarmSlotsOffset = 0x3f4;
+constexpr u32 kGrappleSwarmSlotStride = 0x0c;
+constexpr u32 kGrappleSwarmSlotCount = 8;
+
+// Native im::Event / grapple gesture constants
+constexpr u32 kNativeEventPointerPress = 1001;
+constexpr u32 kGrappleGestureSwipeA = 1;
+constexpr u32 kGrappleGestureSwipeB = 0;
 
 // game functions / vtables
 u32 fn_player_event, fn_hud_event, fn_is_paused, fn_in_rig, fn_in_pause_menu, fn_is_alive;
@@ -536,12 +560,12 @@ void on_look_at(cpu::Ctx& c) {
 
 // ---- grabs
 // A necromorph that grabs the player starts a struggle the game drives with touch gestures
-// (GameObjectPlayable grapple state at +0x37c): 1 = swipe along the first arrow, 5 = tap repeatedly,
-// 7 = swipe along the second arrow. Swarms that jump on the player (slots of 12 bytes from +0x3f4) are
-// tapped off one by one. With a keyboard one key does all of it: each press makes the move the current
-// phase is waiting for. The game has this for gamepads (emulateGrappleGestureEvent); taps are sent as
-// the pointer events its handlers expect.
-int g_grab_state = 0;  // grapple state last seen; 100 = swarms attached
+// (GameObjectPlayable::GrappleState at +0x37c): slasher_swipe_a = first arrow, lurker_tap = tap
+// repeatedly, swipe_b = second arrow. Swarms that jump on the player (8 slots of 12 bytes from
+// +0x3f4) are tapped off one by one. With a keyboard one key does all of it: each press makes the
+// move the current phase is waiting for. The game has this for gamepads (emulateGrappleGestureEvent);
+// taps are sent as the pointer events its handlers expect.
+int g_grab_state = kGrabStateNone;  // active GrappleState last seen, or kGrabStateSwarmAttached
 bool struggle(u32 player) {
     static u32 fn_emulate = elf::find("_ZN18GameObjectPlayable26emulateGrappleGestureEventEa"),
                fn_grapple_ev = elf::find("_ZN18GameObjectPlayable14onGrappleEventERKN2im5EventE"),
@@ -552,16 +576,17 @@ bool struggle(u32 player) {
         std::memset(mem::host(ev), 0, 64);
     }
     if (!fn_emulate || !fn_grapple_ev || !fn_swarm_ev) return false;
-    mem::w32(ev + 4, 1001);  // pointer press
-    int gs = s32(mem::r32(player + 0x37c));
-    if (gs == 1) return cpu::call(fn_emulate, {player, 1}), true;
-    if (gs == 7) return cpu::call(fn_emulate, {player, 0}), true;
-    if (gs == 5) return cpu::call(fn_grapple_ev, {player, ev}), true;
-    if (gs > 0 && gs < 10) return true;  // between phases: the key does nothing else
-    for (u32 slot = 0; slot < 8; slot++) {
-        u32 sw = mem::r32(player + 0x3f4 + slot * 0xc);
+    mem::w32(ev + 4, kNativeEventPointerPress);
+    const int gs = s32(mem::r32(player + kGrappleStateOffset));
+    if (gs == int(GrappleState::slasher_swipe_a)) return cpu::call(fn_emulate, {player, kGrappleGestureSwipeA}), true;
+    if (gs == int(GrappleState::swipe_b)) return cpu::call(fn_emulate, {player, kGrappleGestureSwipeB}), true;
+    if (gs == int(GrappleState::lurker_tap)) return cpu::call(fn_grapple_ev, {player, ev}), true;
+    if (grapple_phase_active(gs)) return true;  // between phases: the key does nothing else
+    for (u32 slot = 0; slot < kGrappleSwarmSlotCount; slot++) {
+        u32 sw = mem::r32(player + kGrappleSwarmSlotsOffset + slot * kGrappleSwarmSlotStride);
         if (sw < 0x10000 || mem::r32(sw) < 0x10000) continue;
-        if (!(cpu::call(mem::r32(mem::r32(sw) + 0x110), {sw}) & 0xff) || (mem::r32(sw + 0x48) & 1)) continue;
+        if (!(cpu::call(mem::r32(mem::r32(sw) + kVtableIsAliveOffset), {sw}) & 0xff) ||
+            (mem::r32(sw + kObjFlagsOffset) & 1)) continue;
         float sx = 0, sy = 0;
         if (!objs::to_screen(g_world, objs::pos(sw), sx, sy)) continue;
         mem::w32(ev + 8, u32(s32(sx)));
@@ -572,13 +597,14 @@ bool struggle(u32 player) {
     return false;
 }
 int grab_state(u32 player) {
-    int gs = s32(mem::r32(player + 0x37c));
-    if (gs > 0 && gs < 10) return gs;
-    for (u32 slot = 0; slot < 8; slot++) {
-        u32 sw = mem::r32(player + 0x3f4 + slot * 0xc);
-        if (sw >= 0x10000 && mem::r32(sw) >= 0x10000 && !(mem::r32(sw + 0x48) & 1)) return 100;
+    const int gs = s32(mem::r32(player + kGrappleStateOffset));
+    if (grapple_phase_active(gs)) return gs;
+    for (u32 slot = 0; slot < kGrappleSwarmSlotCount; slot++) {
+        u32 sw = mem::r32(player + kGrappleSwarmSlotsOffset + slot * kGrappleSwarmSlotStride);
+        if (sw >= 0x10000 && mem::r32(sw) >= 0x10000 && !(mem::r32(sw + kObjFlagsOffset) & 1))
+            return kGrabStateSwarmAttached;
     }
-    return 0;
+    return kGrabStateNone;
 }
 
 bool tracked_cinematic_active() {
@@ -588,12 +614,12 @@ bool tracked_cinematic_active() {
 bool noninteractive_sequence(u32 player) {
     const bool cinematic = tracked_cinematic_active();
     if (!player) return cinematic;  // the opening fly-by can precede the player
-    const int state = s32(mem::r32(player + 0x210));
+    const int state = s32(mem::r32(player + kPlayerStateOffset));
     const u32 freeze = mem::r32(player + 0x1b4);
     if (!cinematic && !scripted_player_sequence(state, freeze)) return false;
     const u32 hud = player == g_player ? g_hud.load() : 0;
     const int route = hud ? s32(mem::r32(hud + 0x2a4)) : -1;
-    return noninteractive_scripted_input(cinematic, state, route, grab_state(player) != 0, freeze);
+    return noninteractive_scripted_input(cinematic, state, route, grab_state(player) != kGrabStateNone, freeze);
 }
 
 bool player_is_alive(u32 player) {
@@ -608,7 +634,7 @@ bool player_owns_input(u32 player) {
     // Match Hud::onEvent's native route instead of bypassing objectGetInput /
     // hudHide with direct player events. Hidden-softly still permits gameplay.
     if (!scripted_input_allowed(int(mem::r32(hud + 0x2a4)), mem::r8(hud + 0x2a8) != 0,
-                                int(mem::r32(player + 0x210)), mem::r32(player + 0x1b4))) return false;
+                                int(mem::r32(player + kPlayerStateOffset)), mem::r32(player + 0x1b4))) return false;
     bool paused = (cpu::call(fn_is_paused, {hud}) & 0xff) || (cpu::call(fn_in_rig, {hud}) & 0xff) ||
                   (cpu::call(fn_in_pause_menu, {hud}) & 0xff);
     return gameplay_input_allowed(true, player_is_alive(player), paused, noninteractive_sequence(player), dialog_open());
@@ -626,7 +652,8 @@ struct LocatorHud {
         // isInRig also recognises pause menus. Only HUD state 1 / player route 0
         // is the actual weapons/locator panel accepted by native canUseLocator.
         return mem::r32(hud + 0x298) == 1 && mem::r32(hud + 0x2a4) == 0 &&
-               !interactive_scripted_input(false, s32(mem::r32(player + 0x210)), 0, grab_state(player) != 0) &&
+               !interactive_scripted_input(false, s32(mem::r32(player + kPlayerStateOffset)), 0,
+                                           grab_state(player) != kGrabStateNone) &&
                !noninteractive_sequence(player);
     }
     void rig_button() const { hud_button(hud, "BTN_RIG"); }
@@ -642,12 +669,12 @@ bool activate_locator(bool rig_only = false) {
 void release_port_movement(u32 player, const char* reason) {
     if (!g_movement_handoff.active(player)) return;
     const u32 hud = g_hud;
-    const int state = player == g_player ? s32(mem::r32(player + 0x210)) : -1;
+    const int state = player == g_player ? s32(mem::r32(player + kPlayerStateOffset)) : -1;
     const int route = hud ? s32(mem::r32(hud + 0x2a4)) : -1;
     const bool current = player == g_player;
     const bool eligible = current && movement_release_allowed(true, player_is_alive(player),
                           fn_can_change_position && (cpu::call(fn_can_change_position, {player}) & 0xff),
-                          state, route, grab_state(player) != 0);
+                          state, route, grab_state(player) != kGrabStateNone);
     // This is a release of our already-delivered intent, not permission for new
     // gameplay through a menu. Frozen/grapple states keep native motion; never
     // write physics velocity or player fields to defeat their native checks.
@@ -699,16 +726,18 @@ movement::FloorSnapRecovery g_floor_snap_recovery;
 void on_floor_snap(cpu::Ctx& c) {
     u32 player = c.reg(0);
     if (!player || player != g_player || c.reg(3) != 0 || !g_floor_snap_recovery.active()) return;
-    // State 0 is ordinary locomotion. Leave jumping, grapples, death and floor
+    // PlayableState::normal is ordinary locomotion. Leave jumping, grapples, death and floor
     // acquisition after flight on the original path, as well as all other objects.
-    if (mem::r32(player + 0x210) != 0 || !(mem::r32(player + 0x48) & 0x40000)) return;
+    if (s32(mem::r32(player + kPlayerStateOffset)) != int(PlayableState::normal) ||
+        !(mem::r32(player + kObjFlagsOffset) & 0x40000)) return;
     c.set_reg(3, 1);  // snapToFloor(distance, radius, useSphere)
 }
 
 void update_floor_snap_recovery(u32 player, int dt_ms) {
     static u32 fn_alive = elf::find("_ZNK18GameObjectPlayable7isAliveEv"),
                fn_zero_g = elf::find("_ZNK10GameObject20isInZeroGEnvironmentEv");
-    bool eligible = !g_paused && mem::r32(player + 0x210) == 0 && (mem::r32(player + 0x48) & 0x40000) &&
+    bool eligible = !g_paused && s32(mem::r32(player + kPlayerStateOffset)) == int(PlayableState::normal) &&
+                    (mem::r32(player + kObjFlagsOffset) & 0x40000) &&
                     fn_alive && fn_zero_g && (cpu::call(fn_alive, {player}) & 0xff) &&
                     (cpu::call(fn_zero_g, {player}) & 0xff);
     float x = f32(player + 0x1bc), z = f32(player + 0x1c4);
@@ -719,41 +748,42 @@ GrappleStartRecovery g_grapple_start_recovery;
 
 bool anim_player_playing(u32 obj, bool& valid) {
     valid = false;
-    if (obj < 0x10000 || !mem::range_mapped(obj, 0x50)) return false;
-    u32 model = mem::r32(obj + 0x4c);
-    if (model < 0x10000 || !mem::range_mapped(model, 0x1c)) return false;
-    u32 anim = mem::r32(model + 0x18);
-    if (anim < 0x10000 || !mem::range_mapped(anim, 0x30)) return false;
+    if (obj < 0x10000 || !mem::range_mapped(obj, kObjModelOffset + 4)) return false;
+    u32 model = mem::r32(obj + kObjModelOffset);
+    if (model < 0x10000 || !mem::range_mapped(model, kModelAnimPlayerOffset + 4)) return false;
+    u32 anim = mem::r32(model + kModelAnimPlayerOffset);
+    if (anim < 0x10000 || !mem::range_mapped(anim, kAnimFlagsOffset + 4)) return false;
     valid = true;
-    return (mem::r32(anim + 0x2c) & 2) != 0;
+    return (mem::r32(anim + kAnimFlagsOffset) & kAnimFlagAnimating) != 0;
 }
 
 void update_grapple_start_recovery(u32 player, int dt_ms) {
     static u32 fn_state_transition_grapple = elf::find("_ZN18GameObjectPlayable22stateTransitionGrappleENS_12GrappleStateE"),
                fn_face_towards = elf::find("_ZN10GameObject13aiFaceTowardsERK9btVector3");
     if (!fn_state_transition_grapple) return;
-    const bool in_start = !g_paused && player_is_alive(player) && s32(mem::r32(player + 0x210)) == 9 &&
-                          s32(mem::r32(player + 0x37c)) == 0;
-    u32 necro = in_start ? mem::r32(player + 0x384) : 0;
+    const bool in_start = !g_paused && player_is_alive(player) &&
+                          s32(mem::r32(player + kPlayerStateOffset)) == int(PlayableState::grapple) &&
+                          s32(mem::r32(player + kGrappleStateOffset)) == int(GrappleState::slasher_intro);
+    u32 necro = in_start ? mem::r32(player + kGrappleNecromorphOffset) : 0;
     bool player_anim_valid = false, necro_anim_valid = false;
     const bool player_playing = in_start && anim_player_playing(player, player_anim_valid);
     const bool necro_playing = in_start && anim_player_playing(necro, necro_anim_valid);
     const bool eligible = in_start && player_anim_valid && necro_anim_valid;
     if (!g_grapple_start_recovery.update(eligible, player_playing, necro_playing, dt_ms)) return;
 
-    const int native_ms = s32(mem::r32(player + 0x380));
-    const float pitch = f32(player + 0x1b8);
-    LOGW("input: grapple start stalled in state 0 after intro anims (native_ms=%d pitch=%.4f); advancing to state 1",
+    const int native_ms = s32(mem::r32(player + kGrappleStateTimeMsOffset));
+    const float pitch = f32(player + kPlayerPitchOffset);
+    LOGW("input: grapple start stalled in slasher_intro after intro anims (native_ms=%d pitch=%.4f); advancing to slasher_swipe_a",
          native_ms, pitch);
-    if (pitch != 0.0f) wf32(player + 0x1b8, 0.0f);
+    if (pitch != 0.0f) wf32(player + kPlayerPitchOffset, 0.0f);
     if (fn_face_towards && mem::range_mapped(necro, 4)) {
         u32 vt = mem::r32(necro);
-        if (vt >= 0x10000 && mem::range_mapped(vt + 0xc4, 4)) {
-            u32 pos = cpu::call(mem::r32(vt + 0xc4), {necro});
+        if (vt >= 0x10000 && mem::range_mapped(vt + kVtableGetPosOffset, 4)) {
+            u32 pos = cpu::call(mem::r32(vt + kVtableGetPosOffset), {necro});
             if (pos >= 0x10000 && mem::range_mapped(pos, 12)) cpu::call(fn_face_towards, {player, pos});
         }
     }
-    cpu::call(fn_state_transition_grapple, {player, 1});
+    cpu::call(fn_state_transition_grapple, {player, u32(GrappleState::slasher_swipe_a)});
 }
 
 void on_player_update(cpu::Ctx& c) {
@@ -792,7 +822,7 @@ void on_player_update(cpu::Ctx& c) {
         g_paused = paused;
     }
     update_grapple_start_recovery(player, dt_ms);
-    g_state = s32(mem::r32(player + 0x210));
+    g_state = s32(mem::r32(player + kPlayerStateOffset));
     {
         int gs = grab_state(player);
         if (gs != g_grab_state) LOGI("input: grab state %d -> %d", g_grab_state, gs);
@@ -851,7 +881,7 @@ void on_player_update(cpu::Ctx& c) {
             float px = yaw_rate > 0 ? kLookRadPerCount / yaw_rate : 1.0f;
             e.x *= px;
             e.y *= px;
-            if (free_look_enabled() && !g_free_moving && !g_aiming && g_state == 0) {
+            if (free_look_enabled() && !g_free_moving && !g_aiming && g_state == int(PlayableState::normal)) {
                 // standing still: orbit the camera instead of turning the player (pitch stays his)
                 static u32 fn_settings = elf::find("_ZN8Settings11getInstanceEv"),
                            fn_sens = elf::find("_ZNK8Settings14getSensitivityEv");
@@ -869,14 +899,16 @@ void on_player_update(cpu::Ctx& c) {
         }
         case EV_ACTION:
             if ((e.a == 6 || e.a == 14) && struggle(player)) break;  // fire / melee during a grab: break free
-            if (e.a == 7 && mem::r32(player + 0x210) == 0x12) break;  // never switch fire mode while carrying
+            if (e.a == 7 && s32(mem::r32(player + kPlayerStateOffset)) == int(PlayableState::telekinesis))
+                break;  // never switch fire mode while carrying
             snap_free_look(player);
             send_action(fn_player_event, player, e.a);
             break;
         case EV_RAISE_AIM:
-            // Raise weapon only if still lowered in normal locomotion (state 0); never fire a shot
+            // Raise weapon only if still lowered in normal locomotion; never fire a shot
             // or throw a held kinesis object if state changed while queued.
-            if (mem::r32(player + 0x210) == 0 && mem::r8(player + 0x1ed) == 0) {
+            if (s32(mem::r32(player + kPlayerStateOffset)) == int(PlayableState::normal) &&
+                mem::r8(player + 0x1ed) == 0) {
                 snap_free_look(player);
                 send_action(fn_player_event, player, 6);
             }
@@ -884,7 +916,7 @@ void on_player_update(cpu::Ctx& c) {
         case EV_THROW_KINESIS:
             // Only throw if still in telekinesis state on the game thread so a race after release/throw
             // can never accidentally raise the weapon or fire a shot.
-            if (mem::r32(player + 0x210) != 0x12) break;
+            if (s32(mem::r32(player + kPlayerStateOffset)) != int(PlayableState::telekinesis)) break;
             snap_free_look(player);
             send_action(fn_player_event, player, 6);
             break;
@@ -904,7 +936,7 @@ void on_player_update(cpu::Ctx& c) {
         }
         case EV_KINESIS: {
             float look = g_free_yaw;
-            if (grab_state(player) != 0) break;  // struggle/swarm owns input
+            if (grab_state(player) != kGrabStateNone) break;  // struggle/swarm owns input
             snap_free_look(player);
             interact::kinesis(player, g_world, look, g_trace || dev::active());
             break;
@@ -943,7 +975,7 @@ void on_player_update(cpu::Ctx& c) {
     if (!g_paused) debugview::draw(player, g_world);
     if (g_player_tick % 30 == 0) interact::repair_objective_panel(g_world);
     if (g_player_tick % kLimbSweepEveryTicks == kLimbSweepPhase) limb_cleanup::sweep(g_world, player);
-    if (g_state != 0 && g_free_yaw != 0) {
+    if (g_state != int(PlayableState::normal) && g_free_yaw != 0) {
         turn_free_look(player, g_free_yaw);
         g_free_turning = false;
     }
@@ -1097,7 +1129,8 @@ bool block_scripted_pointer() {
     if ((cpu::call(fn_is_paused, {hud}) & 0xff) || (cpu::call(fn_in_rig, {hud}) & 0xff) ||
         (cpu::call(fn_in_pause_menu, {hud}) & 0xff)) return false;
     return noninteractive_sequence(player) ||
-           scripted_pointer_blocked(int(mem::r32(hud + 0x2a4)), int(mem::r32(player + 0x210)), mem::r32(player + 0x1b4));
+           scripted_pointer_blocked(int(mem::r32(hud + 0x2a4)), int(mem::r32(player + kPlayerStateOffset)),
+                                    mem::r32(player + 0x1b4));
 }
 
 void clear_pending_gameplay_input() {
@@ -1129,7 +1162,7 @@ void set_gameplay_capture(bool want) {
     u32 player = g_player, hud = g_hud;
     if (player && hud)
         LOGD("input: native ownership route=%u passthrough=%u player-state=%u freeze=%08x epoch=%u",
-             mem::r32(hud + 0x2a4), mem::r8(hud + 0x2a8), mem::r32(player + 0x210),
+             mem::r32(hud + 0x2a4), mem::r8(hud + 0x2a8), mem::r32(player + kPlayerStateOffset),
              mem::r32(player + 0x1b4), g_input_epoch.load());
     g_mouse_captured = want;
     SDL_ShowCursor(want || g_pad_active ? SDL_DISABLE : SDL_ENABLE);
@@ -1315,7 +1348,7 @@ int grab() { return g_grab_state; }
 unsigned player() { return g_frames_without_player > 2 ? 0u : unsigned(g_player); }
 unsigned context_epoch() { return g_input_epoch; }
 bool debug_mutation_allowed(unsigned player) {
-    return player && player == g_player && player_owns_input(player) && grab_state(player) == 0;
+    return player && player == g_player && player_owns_input(player) && grab_state(player) == kGrabStateNone;
 }
 bool camera(float eye[3], float target[3], float up[3]) {
     if (SDL_GetTicks() - g_cam_ms > 100) return false;
@@ -1408,7 +1441,7 @@ void install() {
 }
 
 ActionState current_action_state() {
-    return {g_aiming.load(), g_rmb, g_state.load() == 0x12};
+    return {g_aiming.load(), g_rmb, g_state.load() == int(PlayableState::telekinesis)};
 }
 
 void emit_dispatch(DispatchResult r) {
@@ -1642,7 +1675,7 @@ void pad_button(int code, bool down) {
         }
         press_action(act);
     }
-    if (down) emit_dispatch(resolve_pad_combat(combat, st, preset_now, g_grab_state != 0));
+    if (down) emit_dispatch(resolve_pad_combat(combat, st, preset_now, g_grab_state != kGrabStateNone));
     if (bound || !down || preset_now != ControlPreset::classic) return;
     // Classic Port D-pad fallback: the four weapons when D-pad is unbound
     int w = b == SDL_CONTROLLER_BUTTON_DPAD_UP ? 0 : b == SDL_CONTROLLER_BUTTON_DPAD_RIGHT ? 1
@@ -2014,7 +2047,7 @@ bool frame(SDL_Window* win) {
     // left click / RT while the weapon was still being raised: fire once it is up
     // (never fire a stale pending shot during or after kinesis, or after aim is released)
     if (g_pending_fire > 0) {
-        if (g_state == 0x12 || !g_rmb) {
+        if (g_state == int(PlayableState::telekinesis) || !g_rmb) {
             g_pending_fire = 0;
         } else if (g_aiming) {
             action(6);

@@ -27,7 +27,7 @@ bool event(const SDL_Event& e, SDL_Window* win);
 // Runs fn on the game thread during the player's next update (fn gets the player object).
 void run_on_game_thread(std::function<void(unsigned player)> fn);
 unsigned world();
-int grab();  // 0 = free; 1/5/7 = grabbed, waiting for a move; 100 = swarms attached
+int grab();  // kGrabStateNone = free; active GrappleState (1..9); kGrabStateSwarmAttached = swarms attached
 unsigned player();  // the live player object, or 0
 unsigned context_epoch();  // invalidates queued debug requests across native input/player resets
 // Game-thread only: current living player owns ordinary input, with no grapple/swarm takeover.

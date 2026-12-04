@@ -34,6 +34,7 @@
 #include "console.h"
 #include "devmode.h"
 #include "input.h"
+#include "input_policy.h"
 #include "lights.h"
 #include "menu_nav.h"
 #include "render/gl_caps.h"
@@ -721,14 +722,17 @@ int main(int argc, char** argv) {
             SDL_GL_SetSwapInterval(settings::get_int("vsync", 1) ? 1 : 0);
             turbo_vsync_off = false;
         }
-        if (int grab = input::grab()) {
+        if (int grab = input::grab(); grab != input::kGrabStateNone) {
             // grabbed: the button prompt, in place of the game's swipe / tap instructions
             const bool pad = input::using_pad();
             const char* action = (pad && input::preset() == input::ControlPreset::modern) ? "interact" : "melee";
             std::string key = input::action_label(action, pad);
             for (char& ch : key) ch = char(std::toupper(static_cast<unsigned char>(ch)));
-            bool mash = grab == 5 || grab == 100;
-            bool waiting = grab == 1 || grab == 5 || grab == 7 || grab == 100;
+            const bool mash = grab == int(input::GrappleState::lurker_tap) || grab == input::kGrabStateSwarmAttached;
+            const bool waiting = grab == int(input::GrappleState::slasher_swipe_a) ||
+                                 grab == int(input::GrappleState::lurker_tap) ||
+                                 grab == int(input::GrappleState::swipe_b) ||
+                                 grab == input::kGrabStateSwarmAttached;
             if (waiting) {
                 std::string txt = std::string(mash ? "TAP  [ " : "PRESS  [ ") + key + " ]";
                 float px = g_config.screen_h / 180.0f;

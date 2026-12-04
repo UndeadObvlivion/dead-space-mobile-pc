@@ -188,6 +188,11 @@ target_link_libraries(ktx_texture_tests PRIVATE ZLIB::ZLIB Threads::Threads)
 add_test(NAME ktx_texture COMMAND ktx_texture_tests)
 set_tests_properties(ktx_texture PROPERTIES TIMEOUT 60)
 
+add_executable(ios_asset_decoders_tests ios_asset_decoders_tests.cpp)
+target_include_directories(ios_asset_decoders_tests PRIVATE ../src)
+add_test(NAME ios_asset_decoders COMMAND ios_asset_decoders_tests)
+set_tests_properties(ios_asset_decoders PROPERTIES TIMEOUT 60)
+
 if (DEADSPACE_BUILD_APP)
     add_executable(jit_execution_tests jit_execution_tests.cpp ../src/cpu.cpp ../src/memory.cpp ../src/log.cpp)
     target_include_directories(jit_execution_tests PRIVATE ../src)

@@ -1482,6 +1482,17 @@ void register_gles() {
             upload_rgba(target, level, w, h, img.data(), raw_hash);
             return;
         }
+        if (fmt == tex_decode::k_PVRTC_RGB_4BPPV1 || fmt == tex_decode::k_PVRTC_RGBA_4BPPV1) {
+            const u64 need = tex_decode::pvrtc4_data_size(w, h);
+            if (need == 0 || u64(size) < need) {
+                LOGW("glCompressedTexImage2D: truncated PVRTC4 payload (%d < %llu)", size, (unsigned long long)need);
+                return;
+            }
+            if (try_fast_hd()) return;
+            auto img = tex_decode::decode_pvrtc4(data, w, h, fmt == tex_decode::k_PVRTC_RGBA_4BPPV1);
+            upload_rgba(target, level, w, h, img.data(), raw_hash);
+            return;
+        }
         if (fmt >= k_PALETTE4_RGB8_OES && fmt <= k_PALETTE8_RGB5_A1_OES) {
             int levels = level < 0 ? 1 - level : 1;
             int idx_bits = fmt <= 0x8B94 ? 4 : 8;

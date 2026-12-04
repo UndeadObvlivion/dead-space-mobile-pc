@@ -16,6 +16,8 @@ constexpr std::uint32_t k_ETC2_RGBA8 = 0x9278;
 constexpr std::uint32_t k_ATC_RGB = 0x8C92;
 constexpr std::uint32_t k_ATC_RGBA_EXPLICIT = 0x8C93;
 constexpr std::uint32_t k_ATC_RGBA_INTERP = 0x87EE;
+constexpr std::uint32_t k_PVRTC_RGB_4BPPV1 = 0x8C00;
+constexpr std::uint32_t k_PVRTC_RGBA_4BPPV1 = 0x8C02;
 
 // ETC2 RGB block (superset of ETC1: adds T, H and planar modes). out: 16 x RGBA, row-major.
 inline void decode_etc2_color(const std::uint8_t* b, std::uint8_t* out) {
@@ -210,6 +212,151 @@ inline std::vector<std::uint8_t> decode_atc(std::uint32_t fmt, const std::uint8_
                     if (px < w && py < h) std::memcpy(&img[(std::size_t(py) * w + px) * 4], &blk[(y * 4 + x) * 4], 4);
                 }
         }
+    return img;
+}
+
+// PowerVR PVRTC1 4bpp (GL_COMPRESSED_RGB_PVRTC_4BPPV1_IMG / GL_COMPRESSED_RGBA_PVRTC_4BPPV1_IMG).
+// Each 4x4 pixel block is 8 bytes (u32 modulation, u32 color_word) stored in Morton/twiddle order.
+// Minimum block grid is 2x2 (8x8 pixels = 32 bytes).
+inline std::size_t pvrtc4_data_size(int w, int h) {
+    if (w <= 0 || h <= 0) return 0;
+    std::size_t pw = std::size_t(std::max(w, 8));
+    std::size_t ph = std::size_t(std::max(h, 8));
+    return (pw * ph) / 2;
+}
+
+inline std::size_t pvrtc_twiddle(int bx, int by, int bw, int bh) {
+    int min_dim = std::min(bw, bh);
+    std::size_t idx = 0;
+    int shift = 0;
+    while (min_dim > 1) {
+        idx |= std::size_t(by & 1) << (2 * shift);
+        idx |= std::size_t(bx & 1) << (2 * shift + 1);
+        bx >>= 1;
+        by >>= 1;
+        min_dim >>= 1;
+        shift++;
+    }
+    idx |= std::size_t(bx | by) << (2 * shift);
+    return idx;
+}
+
+inline void pvrtc_unpack_color_a(std::uint32_t col, int out[4]) {
+    auto e5 = [](std::uint32_t v) { return int((v << 3) | (v >> 2)); };
+    if (col & 0x8000u) {  // opaque RGB554
+        std::uint32_t b4 = (col >> 1) & 15u;
+        std::uint32_t b5 = (b4 << 1) | (b4 >> 3);
+        out[0] = e5((col >> 10) & 31u);
+        out[1] = e5((col >> 5) & 31u);
+        out[2] = e5(b5);
+        out[3] = 255;
+    } else {  // transparent ARGB3443
+        std::uint32_t a4 = ((col >> 12) & 7u) << 1;
+        std::uint32_t b3 = (col >> 1) & 7u;
+        out[0] = int(((col >> 8) & 15u) * 17u);
+        out[1] = int(((col >> 4) & 15u) * 17u);
+        out[2] = int((b3 << 5) | (b3 << 2) | (b3 >> 1));
+        out[3] = int(a4 * 17u);
+    }
+}
+
+inline void pvrtc_unpack_color_b(std::uint32_t col, int out[4]) {
+    auto e5 = [](std::uint32_t v) { return int((v << 3) | (v >> 2)); };
+    std::uint32_t hi = col >> 16;
+    if (hi & 0x8000u) {  // opaque RGB555
+        out[0] = e5((hi >> 10) & 31u);
+        out[1] = e5((hi >> 5) & 31u);
+        out[2] = e5(hi & 31u);
+        out[3] = 255;
+    } else {  // transparent ARGB3444
+        std::uint32_t a4 = ((hi >> 12) & 7u) << 1;
+        out[0] = int(((hi >> 8) & 15u) * 17u);
+        out[1] = int(((hi >> 4) & 15u) * 17u);
+        out[2] = int((hi & 15u) * 17u);
+        out[3] = int(a4 * 17u);
+    }
+}
+
+inline std::vector<std::uint8_t> decode_pvrtc4(const std::uint8_t* src, int w, int h, bool has_alpha) {
+    if (!src || w <= 0 || h <= 0) return {};
+    std::vector<std::uint8_t> img(std::size_t(w) * std::size_t(h) * 4);
+    const int bw = std::max(w / 4, 2);
+    const int bh = std::max(h / 4, 2);
+
+    auto read_u32 = [](const std::uint8_t* p) -> std::uint32_t {
+        return std::uint32_t(p[0]) | (std::uint32_t(p[1]) << 8) | (std::uint32_t(p[2]) << 16) |
+               (std::uint32_t(p[3]) << 24);
+    };
+
+    // Pre-unpack all block endpoint colors into linear grid order.
+    struct Block {
+        std::uint32_t mod;
+        int ca[4];
+        int cb[4];
+        bool punch;
+    };
+    std::vector<Block> blocks(std::size_t(bw) * std::size_t(bh));
+    for (int by = 0; by < bh; by++) {
+        for (int bx = 0; bx < bw; bx++) {
+            const std::uint8_t* p = src + pvrtc_twiddle(bx, by, bw, bh) * 8;
+            Block& blk = blocks[std::size_t(by) * std::size_t(bw) + std::size_t(bx)];
+            blk.mod = read_u32(p);
+            std::uint32_t col = read_u32(p + 4);
+            blk.punch = (col & 1u) != 0;
+            pvrtc_unpack_color_a(col, blk.ca);
+            pvrtc_unpack_color_b(col, blk.cb);
+        }
+    }
+
+    auto wrap = [](int v, int n) {
+        int r = v % n;
+        return r < 0 ? r + n : r;
+    };
+    static const int kStdWeight[4] = {0, 3, 5, 8};
+    static const int kPunchWeight[4] = {0, 4, 4, 8};
+
+    for (int y = 0; y < h; y++) {
+        const int py = y - 2;
+        const int by0 = wrap((py >= 0 ? py / 4 : (py - 3) / 4), bh);
+        const int by1 = (by0 + 1) % bh;
+        const int fy = py & 3;
+        const int mby = (y / 4) % bh;
+        const int ly = y & 3;
+
+        for (int x = 0; x < w; x++) {
+            const int px = x - 2;
+            const int bx0 = wrap((px >= 0 ? px / 4 : (px - 3) / 4), bw);
+            const int bx1 = (bx0 + 1) % bw;
+            const int fx = px & 3;
+
+            const Block& b00 = blocks[std::size_t(by0) * std::size_t(bw) + std::size_t(bx0)];
+            const Block& b10 = blocks[std::size_t(by0) * std::size_t(bw) + std::size_t(bx1)];
+            const Block& b01 = blocks[std::size_t(by1) * std::size_t(bw) + std::size_t(bx0)];
+            const Block& b11 = blocks[std::size_t(by1) * std::size_t(bw) + std::size_t(bx1)];
+
+            const int w00 = (4 - fx) * (4 - fy);
+            const int w10 = fx * (4 - fy);
+            const int w01 = (4 - fx) * fy;
+            const int w11 = fx * fy;
+
+            const Block& mb = blocks[std::size_t(mby) * std::size_t(bw) + std::size_t((x / 4) % bw)];
+            const int m = int((mb.mod >> (2 * (ly * 4 + (x & 3)))) & 3u);
+            const int weight = mb.punch ? kPunchWeight[m] : kStdWeight[m];
+
+            std::uint8_t* dst = &img[(std::size_t(y) * std::size_t(w) + std::size_t(x)) * 4];
+            for (int c = 0; c < 4; c++) {
+                int a_sum = w00 * b00.ca[c] + w10 * b10.ca[c] + w01 * b01.ca[c] + w11 * b11.ca[c];
+                int b_sum = w00 * b00.cb[c] + w10 * b10.cb[c] + w01 * b01.cb[c] + w11 * b11.cb[c];
+                int v = ((8 - weight) * a_sum + weight * b_sum + 64) >> 7;
+                dst[c] = std::uint8_t(v < 0 ? 0 : v > 255 ? 255 : v);
+            }
+            if (!has_alpha) {
+                dst[3] = 255;
+            } else if (mb.punch && m == 2) {
+                dst[3] = 0;
+            }
+        }
+    }
     return img;
 }
 

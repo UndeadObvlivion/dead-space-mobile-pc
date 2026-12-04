@@ -55,6 +55,38 @@ inline bool grapple_phase_active(int grapple_state) {
            grapple_state < int(GrappleState::count);
 }
 
+// Native im::Event type IDs written to event + 4.
+// Names describe the recovered behaviour, not original enum spellings.
+enum class NativeEventType : std::uint32_t {
+    pointer_press = 1001,
+    vector2 = 1006,
+    action = 1008,
+    string_id = 1009,
+};
+
+// Native Vector2Event sub-IDs written to event + 8.
+// Names describe the recovered behaviour, not original enum spellings.
+enum class Vector2Action : int {
+    move = 1,
+    look_normal = 3,
+    look_aim = 5,
+};
+
+// Native ActionEvent action IDs written to event + 8.
+// Names describe the recovered behaviour, not original enum spellings.
+enum class ActionEventId : int {
+    tap_fire = 6,      // raise weapon / fire / launch kinesis object
+    alt_fire = 7,      // switch fire mode
+    quick_turn = 8,
+    lower_weapon = 9,
+    reload = 10,
+    stasis = 11,
+    zero_g_jump = 12,
+    stomp = 13,
+    slash = 14,
+    interact = 16,     // interactive object tap (InputForwarderTapToAction)
+};
+
 inline bool recent_cinematic(bool present, std::uint32_t now, std::uint32_t updated) {
     return present && now - updated < 200;
 }

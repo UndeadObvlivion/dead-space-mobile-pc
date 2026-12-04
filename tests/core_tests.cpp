@@ -1006,6 +1006,20 @@ void test_grapple_start_recovery() {
             "none, slasher_intro, and count are not active grapple gesture/transition phases");
     for (int gs = int(input::GrappleState::slasher_swipe_a); gs < int(input::GrappleState::count); ++gs)
         require(input::grapple_phase_active(gs), "grapple states 1..9 must be active grapple phases");
+    require(std::uint32_t(input::NativeEventType::pointer_press) == 1001 &&
+                std::uint32_t(input::NativeEventType::vector2) == 1006 &&
+                std::uint32_t(input::NativeEventType::action) == 1008 &&
+                std::uint32_t(input::NativeEventType::string_id) == 1009,
+            "NativeEventType values must match native im::Event type IDs");
+    require(int(input::Vector2Action::move) == 1 && int(input::Vector2Action::look_normal) == 3 &&
+                int(input::Vector2Action::look_aim) == 5,
+            "Vector2Action values must match native Vector2Event sub-IDs");
+    require(int(input::ActionEventId::tap_fire) == 6 && int(input::ActionEventId::alt_fire) == 7 &&
+                int(input::ActionEventId::quick_turn) == 8 && int(input::ActionEventId::lower_weapon) == 9 &&
+                int(input::ActionEventId::reload) == 10 && int(input::ActionEventId::stasis) == 11 &&
+                int(input::ActionEventId::zero_g_jump) == 12 && int(input::ActionEventId::stomp) == 13 &&
+                int(input::ActionEventId::slash) == 14 && int(input::ActionEventId::interact) == 16,
+            "ActionEventId values must match native ActionEvent action IDs");
 
     input::GrappleStartRecovery recovery;
     // Never triggers while either intro animation is still playing, even across long ambush sequences.

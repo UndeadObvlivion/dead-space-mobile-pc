@@ -92,8 +92,7 @@ constexpr u32 kGrappleSwarmSlotsOffset = 0x3f4;
 constexpr u32 kGrappleSwarmSlotStride = 0x0c;
 constexpr u32 kGrappleSwarmSlotCount = 8;
 
-// Native im::Event / grapple gesture constants
-constexpr u32 kNativeEventPointerPress = 1001;
+// Native grapple gesture constants
 constexpr u32 kGrappleGestureSwipeA = 1;
 constexpr u32 kGrappleGestureSwipeB = 0;
 
@@ -424,18 +423,18 @@ void push(Event e) {
     g_queue.push_back(std::move(e));
 }
 
-void action(int id) { push({EV_ACTION, id}); }
+void action(ActionEventId id) { push({EV_ACTION, int(id)}); }
 
 // ---------------------------------------------------------------- game thread
 u32 g_evbuf = 0;
 u32 g_movement_release_event = 0;
 MovementHandoff g_movement_handoff;  // game-thread delivery state, not physical keys/stick
 
-bool send_vector2(u32 player, int sub, float x, float y, int flags, u32 event = 0) {
+bool send_vector2(u32 player, Vector2Action sub, float x, float y, int flags, u32 event = 0) {
     if (!event) event = g_evbuf;
     std::memset(mem::host(event), 0, 32);
     mem::w32(event, vt_vector2);
-    mem::w32(event + 4, 1006);
+    mem::w32(event + 4, u32(NativeEventType::vector2));
     mem::w32(event + 8, u32(sub));
     wf32(event + 12, x);
     wf32(event + 16, y);
@@ -443,10 +442,10 @@ bool send_vector2(u32 player, int sub, float x, float y, int flags, u32 event = 
     return (cpu::call(fn_player_event, {player, event}) & 0xff) != 0;
 }
 
-void send_action(u32 target_onevent, u32 target, int id) {
+void send_action(u32 target_onevent, u32 target, ActionEventId id) {
     std::memset(mem::host(g_evbuf), 0, 32);
     mem::w32(g_evbuf, vt_action);
-    mem::w32(g_evbuf + 4, 1008);
+    mem::w32(g_evbuf + 4, u32(NativeEventType::action));
     mem::w32(g_evbuf + 8, u32(id));
     cpu::call(target_onevent, {target, g_evbuf});
 }
@@ -460,7 +459,7 @@ void hud_button(u32 hud, const std::string& id) {
         cpu::call(fn_ctor, {ev, ws, 0});
     } else {  // build it like the constructor does
         mem::w32(ev, elf::find("_ZTV13StringIdEvent") + 8);
-        mem::w32(ev + 4, 1009);
+        mem::w32(ev + 4, u32(NativeEventType::string_id));
         std::memcpy(mem::host(ev + 8), mem::host(ws), 20);
     }
     cpu::call(fn_hud_event, {hud, ev});
@@ -576,7 +575,7 @@ bool struggle(u32 player) {
         std::memset(mem::host(ev), 0, 64);
     }
     if (!fn_emulate || !fn_grapple_ev || !fn_swarm_ev) return false;
-    mem::w32(ev + 4, kNativeEventPointerPress);
+    mem::w32(ev + 4, u32(NativeEventType::pointer_press));
     const int gs = s32(mem::r32(player + kGrappleStateOffset));
     if (gs == int(GrappleState::slasher_swipe_a)) return cpu::call(fn_emulate, {player, kGrappleGestureSwipeA}), true;
     if (gs == int(GrappleState::swipe_b)) return cpu::call(fn_emulate, {player, kGrappleGestureSwipeB}), true;
@@ -682,7 +681,7 @@ void release_port_movement(u32 player, const char* reason) {
         // A handoff can happen inside an action using g_evbuf. Do not overwrite
         // that in-flight native event while sending its movement cancellation.
         if (!g_movement_release_event) g_movement_release_event = mem::data_alloc(32);
-        return send_vector2(player, 1, 0, 0, 0, g_movement_release_event);
+        return send_vector2(player, Vector2Action::move, 0, 0, 0, g_movement_release_event);
     });
     if (released) g_free_moving = false;
     if (g_trace)
@@ -861,7 +860,7 @@ void on_player_update(cpu::Ctx& c) {
             const bool moving = e.x != 0 || e.y != 0;
             g_free_moving = moving;
             if (g_free_moving) snap_free_look(player);
-            const bool accepted = send_vector2(player, 1, e.x, e.y, e.flags);
+            const bool accepted = send_vector2(player, Vector2Action::move, e.x, e.y, e.flags);
             g_movement_handoff.delivered(player, moving, accepted);
             break;
         }
@@ -893,24 +892,28 @@ void on_player_update(cpu::Ctx& c) {
                 e.x = 0;
                 if (e.y == 0) break;
             }
-            send_vector2(player, 5, e.x, e.y, 0);
-            send_vector2(player, 3, e.x, e.y, 0);
+            send_vector2(player, Vector2Action::look_aim, e.x, e.y, 0);
+            send_vector2(player, Vector2Action::look_normal, e.x, e.y, 0);
             break;
         }
-        case EV_ACTION:
-            if ((e.a == 6 || e.a == 14) && struggle(player)) break;  // fire / melee during a grab: break free
-            if (e.a == 7 && s32(mem::r32(player + kPlayerStateOffset)) == int(PlayableState::telekinesis))
+        case EV_ACTION: {
+            const auto act = static_cast<ActionEventId>(e.a);
+            if ((act == ActionEventId::tap_fire || act == ActionEventId::slash) && struggle(player))
+                break;  // fire / melee during a grab: break free
+            if (act == ActionEventId::alt_fire &&
+                s32(mem::r32(player + kPlayerStateOffset)) == int(PlayableState::telekinesis))
                 break;  // never switch fire mode while carrying
             snap_free_look(player);
-            send_action(fn_player_event, player, e.a);
+            send_action(fn_player_event, player, act);
             break;
+        }
         case EV_RAISE_AIM:
             // Raise weapon only if still lowered in normal locomotion; never fire a shot
             // or throw a held kinesis object if state changed while queued.
             if (s32(mem::r32(player + kPlayerStateOffset)) == int(PlayableState::normal) &&
                 mem::r8(player + 0x1ed) == 0) {
                 snap_free_look(player);
-                send_action(fn_player_event, player, 6);
+                send_action(fn_player_event, player, ActionEventId::tap_fire);
             }
             break;
         case EV_THROW_KINESIS:
@@ -918,7 +921,7 @@ void on_player_update(cpu::Ctx& c) {
             // can never accidentally raise the weapon or fire a shot.
             if (s32(mem::r32(player + kPlayerStateOffset)) != int(PlayableState::telekinesis)) break;
             snap_free_look(player);
-            send_action(fn_player_event, player, 6);
+            send_action(fn_player_event, player, ActionEventId::tap_fire);
             break;
         case EV_INTERACT: {
             const bool combined = g_preset.load() == ControlPreset::classic;
@@ -1002,7 +1005,7 @@ void on_hud_event(cpu::Ctx& c) {
     u32 type = mem::r32(ev + 4);
     if (type == 10 || type == 2 || type == 1000) return;
     std::string id;
-    if (type == 1009)  // StringIdEvent: wstring at +8
+    if (type == u32(NativeEventType::string_id))  // StringIdEvent: wstring at +8
         for (u32 p = mem::r32(ev + 8), e = mem::r32(ev + 12); p && p < e && id.size() < 64; p += 2) id += char(mem::r16(p));
     LOGI("[input] Hud::onEvent ev=%s type=%u sub=%d %s", cpu::symbolize(mem::r32(ev)).c_str(), type,
          s32(mem::r32(ev + 8)), id.c_str());
@@ -1012,14 +1015,16 @@ void on_player_event(cpu::Ctx& c) {
     u32 ev = c.reg(1);
     if (!ev) return;
     u32 type = mem::r32(ev + 4);
-    if (type == 1006 && mem::r32(ev + 8) == 1 && ev != g_evbuf && ev != g_movement_release_event)
+    if (type == u32(NativeEventType::vector2) && mem::r32(ev + 8) == u32(Vector2Action::move) &&
+        ev != g_evbuf && ev != g_movement_release_event)
         g_movement_handoff.native_movement(c.reg(0));
     // Native onEvent plays the melee sound before startSlash checks permission.
     // Cover native/touch input too, not just actions queued by the port. Do not
     // filter grapple gestures, ordinary combat states or scripted animation events.
-    if (type == 1008 && mem::r32(ev + 8) == 14 && noninteractive_sequence(c.reg(0))) {
+    if (type == u32(NativeEventType::action) && mem::r32(ev + 8) == u32(ActionEventId::slash) &&
+        noninteractive_sequence(c.reg(0))) {
         if (g_trace) LOGI("[input] melee discarded during noninteractive scripted sequence");
-        cpu::skip_function(c, 1);  // recognized/consumed, as native action 14 returns
+        cpu::skip_function(c, 1);  // recognized/consumed, as native ActionEventId::slash returns
         return;
     }
     if (!g_trace) return;
@@ -1447,15 +1452,15 @@ ActionState current_action_state() {
 void emit_dispatch(DispatchResult r) {
     switch (r) {
     case DispatchResult::none: break;
-    case DispatchResult::fire: action(6); break;
+    case DispatchResult::fire: action(ActionEventId::tap_fire); break;
     case DispatchResult::throw_kinesis:
         g_pending_fire = 0;
         push({EV_THROW_KINESIS});
         break;
     case DispatchResult::pending_fire: g_pending_fire = 30; break;
-    case DispatchResult::melee: action(14); break;
-    case DispatchResult::stomp: action(13); break;
-    case DispatchResult::alt_fire: action(7); break;
+    case DispatchResult::melee: action(ActionEventId::slash); break;
+    case DispatchResult::stomp: action(ActionEventId::stomp); break;
+    case DispatchResult::alt_fire: action(ActionEventId::alt_fire); break;
     }
 }
 
@@ -1487,16 +1492,16 @@ void press_action(int b) {
         g_pending_fire = 0;
         push({EV_KINESIS});
         break;
-    case B_RELOAD: action(10); break;
-    case B_STASIS: action(11); break;
+    case B_RELOAD: action(ActionEventId::reload); break;
+    case B_STASIS: action(ActionEventId::stasis); break;
     case B_QUICK_TURN:
         g_pending_fire = 0;
-        action(8);
+        action(ActionEventId::quick_turn);
         break;
     case B_MELEE: emit_dispatch(resolve_keyboard_melee(st, p)); break;
     case B_STOMP: emit_dispatch(resolve_keyboard_stomp(st, p)); break;
     case B_ALT_FIRE: emit_dispatch(resolve_mode_switch(st, p)); break;  // switch fire mode (raised only in Modern)
-    case B_JUMP: action(12); break;     // zero-G jump
+    case B_JUMP: action(ActionEventId::zero_g_jump); break;            // zero-G jump
     case B_RIG: push({EV_HUD, 0, 0, 0, 0, "BTN_RIG"}); break;
     case B_LOCATOR: push({EV_LOCATOR}); break;
     default: break;  // movement and run are polled each frame
@@ -1506,7 +1511,7 @@ void release_action(int b) {
     if (b == B_AIM) {
         g_rmb = false;
         g_pending_fire = 0;
-        action(9);  // lower weapon
+        action(ActionEventId::lower_weapon);
     } else if (b == B_FIRE) {
         g_lmb = false;
     }
@@ -2039,7 +2044,7 @@ bool frame(SDL_Window* win) {
     // the weapon is down (not while holding a kinesis object)
     static int lower_retry = 0;
     if (should_lower_aim(g_rmb, g_aiming, g_pending_fire > 0, g_state)) {
-        if (++lower_retry % 6 == 0) action(9);
+        if (++lower_retry % 6 == 0) action(ActionEventId::lower_weapon);
     } else {
         lower_retry = 0;
     }
@@ -2050,7 +2055,7 @@ bool frame(SDL_Window* win) {
         if (g_state == int(PlayableState::telekinesis) || !g_rmb) {
             g_pending_fire = 0;
         } else if (g_aiming) {
-            action(6);
+            action(ActionEventId::tap_fire);
             g_pending_fire = 0;
         } else {
             g_pending_fire--;

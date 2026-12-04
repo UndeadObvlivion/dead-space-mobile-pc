@@ -20,6 +20,7 @@
 #include "elf_loader.h"
 #include "guest_util.h"
 #include "hle/gles.h"
+#include "input_policy.h"
 #include "log.h"
 #include "objects.h"
 
@@ -133,11 +134,11 @@ bool send_use(u32 obj) {
         g_evbuf = mem::heap_alloc(32, 8);
         g_vt_action = elf::find("_ZTV11ActionEvent") + 8;
     }
-    // ActionEvent(1008, 16): what tapping the object's icon sends (InputForwarderTapToAction)
+    // ActionEvent(action, interact): what tapping the object's icon sends (InputForwarderTapToAction)
     std::memset(mem::host(g_evbuf), 0, 32);
     mem::w32(g_evbuf, g_vt_action);
-    mem::w32(g_evbuf + 4, 1008);
-    mem::w32(g_evbuf + 8, 16);
+    mem::w32(g_evbuf + 4, u32(input::NativeEventType::action));
+    mem::w32(g_evbuf + 8, u32(input::ActionEventId::interact));
     return cpu::call(mem::r32(mem::r32(obj) + layout::slot::kOnEvent), {obj, g_evbuf}) & 0xff;
 }
 

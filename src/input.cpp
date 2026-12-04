@@ -33,6 +33,7 @@
 #include "cpu.h"
 #include "elf_loader.h"
 #include "floor_snap_policy.h"
+#include "grapple_recovery.h"
 #include "guest_util.h"
 #include "input_policy.h"
 #include "hle/timing.h"
@@ -714,6 +715,47 @@ void update_floor_snap_recovery(u32 player, int dt_ms) {
     g_floor_snap_recovery.update(eligible, std::sqrt(x * x + z * z), objs::pos(player), dt_ms);
 }
 
+GrappleStartRecovery g_grapple_start_recovery;
+
+bool anim_player_playing(u32 obj, bool& valid) {
+    valid = false;
+    if (obj < 0x10000 || !mem::range_mapped(obj, 0x50)) return false;
+    u32 model = mem::r32(obj + 0x4c);
+    if (model < 0x10000 || !mem::range_mapped(model, 0x1c)) return false;
+    u32 anim = mem::r32(model + 0x18);
+    if (anim < 0x10000 || !mem::range_mapped(anim, 0x30)) return false;
+    valid = true;
+    return (mem::r32(anim + 0x2c) & 2) != 0;
+}
+
+void update_grapple_start_recovery(u32 player, int dt_ms) {
+    static u32 fn_state_transition_grapple = elf::find("_ZN18GameObjectPlayable22stateTransitionGrappleENS_12GrappleStateE"),
+               fn_face_towards = elf::find("_ZN10GameObject13aiFaceTowardsERK9btVector3");
+    if (!fn_state_transition_grapple) return;
+    const bool in_start = !g_paused && player_is_alive(player) && s32(mem::r32(player + 0x210)) == 9 &&
+                          s32(mem::r32(player + 0x37c)) == 0;
+    u32 necro = in_start ? mem::r32(player + 0x384) : 0;
+    bool player_anim_valid = false, necro_anim_valid = false;
+    const bool player_playing = in_start && anim_player_playing(player, player_anim_valid);
+    const bool necro_playing = in_start && anim_player_playing(necro, necro_anim_valid);
+    const bool eligible = in_start && player_anim_valid && necro_anim_valid;
+    if (!g_grapple_start_recovery.update(eligible, player_playing, necro_playing, dt_ms)) return;
+
+    const int native_ms = s32(mem::r32(player + 0x380));
+    const float pitch = f32(player + 0x1b8);
+    LOGW("input: grapple start stalled in state 0 after intro anims (native_ms=%d pitch=%.4f); advancing to state 1",
+         native_ms, pitch);
+    if (pitch != 0.0f) wf32(player + 0x1b8, 0.0f);
+    if (fn_face_towards && mem::range_mapped(necro, 4)) {
+        u32 vt = mem::r32(necro);
+        if (vt >= 0x10000 && mem::range_mapped(vt + 0xc4, 4)) {
+            u32 pos = cpu::call(mem::r32(vt + 0xc4), {necro});
+            if (pos >= 0x10000 && mem::range_mapped(pos, 12)) cpu::call(fn_face_towards, {player, pos});
+        }
+    }
+    cpu::call(fn_state_transition_grapple, {player, 1});
+}
+
 void on_player_update(cpu::Ctx& c) {
     u32 player = c.reg(0);
     int dt_ms = int(c.reg(1));
@@ -721,6 +763,7 @@ void on_player_update(cpu::Ctx& c) {
     if (g_player != player) {
         g_movement_handoff.set_player(player);
         g_floor_snap_recovery.reset();
+        g_grapple_start_recovery.reset();
         LOGI("input: player object %08x", player);
         if (g_give_weapons) {
             cpu::call(elf::find("_ZN18GameObjectPlayable19debugGiveAllWeaponsEv"), {player});
@@ -742,17 +785,18 @@ void on_player_update(cpu::Ctx& c) {
         }
         g_health_frac = mx > 0 ? std::clamp(hp / mx, 0.0f, 1.0f) : 1.0f;
     }
-    g_state = s32(mem::r32(player + 0x210));
-    {
-        int gs = grab_state(player);
-        if (gs != g_grab_state) LOGI("input: grab state %d -> %d", g_grab_state, gs);
-        g_grab_state = gs;
-    }
     u32 hud = g_hud;
     if (hud) {
         bool paused = (cpu::call(fn_is_paused, {hud}) & 0xff) || (cpu::call(fn_in_rig, {hud}) & 0xff) ||
                       (cpu::call(fn_in_pause_menu, {hud}) & 0xff);
         g_paused = paused;
+    }
+    update_grapple_start_recovery(player, dt_ms);
+    g_state = s32(mem::r32(player + 0x210));
+    {
+        int gs = grab_state(player);
+        if (gs != g_grab_state) LOGI("input: grab state %d -> %d", g_grab_state, gs);
+        g_grab_state = gs;
     }
     if (!g_evbuf) g_evbuf = mem::data_alloc(64);
     if (g_frames_without_cine < 10 || !free_look_enabled()) {
@@ -964,6 +1008,8 @@ void on_hud_destroyed(cpu::Ctx& c) {
 void on_player_destroyed(cpu::Ctx& c) {
     if (c.reg(0) != g_player) return;
     g_movement_handoff.set_player(0);
+    g_floor_snap_recovery.reset();
+    g_grapple_start_recovery.reset();
     g_player = 0;
     g_world = 0;
     g_hud = 0;

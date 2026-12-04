@@ -13,6 +13,7 @@
 #include "asset_file.h"
 #include "control_dispatch.h"
 #include "floor_snap_policy.h"
+#include "grapple_recovery.h"
 #include "interaction_geometry.h"
 #include "input_policy.h"
 #include "locator_input.h"
@@ -988,6 +989,46 @@ void test_log_paths(const fs::path& root) {
     logging::clear_path_roots();
 }
 
+void test_grapple_start_recovery() {
+    input::GrappleStartRecovery recovery;
+    // Never triggers while either intro animation is still playing, even across long ambush sequences.
+    for (int i = 0; i < 600; ++i) {
+        require(!recovery.update(true, true, false, 16), "player intro anim playing must not trigger recovery");
+        require(!recovery.update(true, false, true, 16), "necromorph intro anim playing must not trigger recovery");
+    }
+    require(recovery.stalled_ms() == 0 && !recovery.triggered(), "playing animations keep stall timer reset");
+
+    // Non-positive dt does not advance the stall timer.
+    require(!recovery.update(true, false, false, 0), "zero dt must not advance grapple stall timer");
+    require(!recovery.update(true, false, false, -16), "negative dt must not advance grapple stall timer");
+    require(recovery.stalled_ms() == 0, "non-positive dt leaves stall timer at zero");
+
+    // Resuming an animation resets accumulated stall time before the grace window expires.
+    for (int i = 0; i < 20; ++i)
+        require(!recovery.update(true, false, false, 16), "brief post-anim alignment must not trigger early");
+    require(recovery.stalled_ms() == 320, "stall timer accumulates once both intro anims stop");
+    require(!recovery.update(true, false, true, 16), "restarting anim must reset stall timer");
+    require(recovery.stalled_ms() == 0, "stall timer resets when an intro anim resumes");
+
+    // Large frame hitches are clamped to kMaxDtMs so a single stall cannot skip the grace window.
+    require(!recovery.update(true, false, false, 1000), "single large dt must be clamped to kMaxDtMs");
+    require(recovery.stalled_ms() == input::GrappleStartRecovery::kMaxDtMs, "large dt clamps to kMaxDtMs");
+
+    // Accumulates to kGraceAfterAnimsMs and fires exactly once.
+    for (int i = 0; i < 3; ++i)
+        require(!recovery.update(true, false, false, 100), "must wait for full grace window before recovering");
+    require(recovery.update(true, false, false, 100), "must recover once stall reaches kGraceAfterAnimsMs");
+    require(recovery.triggered(), "recovery records triggered state");
+    require(!recovery.update(true, false, false, 100), "must not re-trigger for the same grapple");
+
+    // Leaving state 0 / pausing / ending grapple resets so a future grapple can also recover.
+    require(!recovery.update(false, false, false, 16), "ineligible state resets recovery");
+    require(!recovery.triggered() && recovery.stalled_ms() == 0, "reset clears triggered flag and stall timer");
+    for (int i = 0; i < 4; ++i)
+        require(!recovery.update(true, false, false, 100), "fresh grapple waits full grace window");
+    require(recovery.update(true, false, false, 100), "subsequent stalled grapple recovers cleanly");
+}
+
 }  // namespace
 
 int main() {
@@ -1001,6 +1042,7 @@ int main() {
         test_oriented_zones();
         test_surface_camera_orbit();
         test_floor_snap_recovery();
+        test_grapple_start_recovery();
         test_main_menu_bar();
         test_death_input_ownership();
         test_scripted_input_ownership();

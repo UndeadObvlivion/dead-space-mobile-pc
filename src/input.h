@@ -81,6 +81,8 @@ PadFamily pad_family();  // active controller family (Xbox / PS4-PS5 / PS3)
 std::string action_label(const std::string& key, bool pad);
 // Display label for a specific preset and controller family (for pre-built prompt string tables).
 std::string action_label_for(const std::string& key, bool pad, PadFamily family, ControlPreset p);
+// Monotonic counter incremented whenever bindings, preset, or controller capabilities change.
+unsigned binding_generation();
 // Waits for the next key / mouse button press and binds it to action i (Esc cancels).
 void begin_capture(int i);
 bool capturing();

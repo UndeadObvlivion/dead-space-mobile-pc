@@ -2,17 +2,18 @@
 #include "host_file.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <map>
-#include <set>
 #include <mutex>
 
 #include <SDL.h>
 
 #include "config.h"
+#include "control_prompts.h"
 #include "cpu.h"
 #include "elf_loader.h"
 #include "guest_util.h"
@@ -127,13 +128,6 @@ std::string key_text_id(int code, input::PadFamily family) {
     if (family == input::PadFamily::playstation) return "PORT_KEY_PS_" + std::to_string(code);
     if (family == input::PadFamily::ps3) return "PORT_KEY_PS3_" + std::to_string(code);
     return "PORT_KEY_XBOX_" + std::to_string(code);
-}
-std::string prompt_suffix(input::ControlPreset preset, bool pad, input::PadFamily family) {
-    std::string s = preset == input::ControlPreset::modern ? "_MOD_" : "_CLS_";
-    if (!pad) return s + "KB";
-    if (family == input::PadFamily::playstation) return s + "PS";
-    if (family == input::PadFamily::ps3) return s + "PS3";
-    return s + "XBOX";
 }
 
 // Mouse sensitivity slider: 0..1 maps linearly to 10%..300%
@@ -444,10 +438,10 @@ bool patch_layouts(sbin::Database& db) {
     return added > 0;
 }
 
-std::mutex g_pad_text_lock;
-bool g_pad_text_active = false;
-std::set<std::string> g_pad_text_ids;
-std::map<std::string, u32> g_pad_text_ws;
+std::atomic<bool> g_pad_text_active{false};
+std::atomic<input::SwipePromptContext> g_swipe_ctx{input::SwipePromptContext::struggle};
+u32 fn_wstring_assign = 0;
+
 // Adds the new text ids to a language's string table.
 bool patch_strings(sbin::Database& db, const Lang& lang) {
     int s_table = db.find_struct("StringTable"), s_pair = db.find_struct("StringPair");
@@ -466,117 +460,30 @@ bool patch_strings(sbin::Database& db, const Lang& lang) {
             put<u16>(&e[size_t(o_text)], db.add_string(text));
             d.insert(d.end(), e.begin(), e.end());
         };
-        // English: the game's touch instructions reworded for keyboard/mouse and controllers
-        // across both Classic Port and Modern presets and all controller families.
+        // English: rewrite the base touch instructions as a fallback; live lookups are
+        // formatted dynamically in on_get_string() to reflect custom bindings, active device,
+        // controller family, preset, and stomp-vs-slash-vs-grapple swipe context.
         if (std::string(lang.dir) == "en-us") {
             const input::ControlPreset initial_preset = input::preset();
-            struct PromptVariant {
-                input::ControlPreset preset;
-                bool pad;
-                input::PadFamily family;
-            };
-            const PromptVariant variants[] = {
-                {input::ControlPreset::classic, false, input::PadFamily::xbox},
-                {input::ControlPreset::modern, false, input::PadFamily::xbox},
-                {input::ControlPreset::classic, true, input::PadFamily::xbox},
-                {input::ControlPreset::modern, true, input::PadFamily::xbox},
-                {input::ControlPreset::classic, true, input::PadFamily::playstation},
-                {input::ControlPreset::modern, true, input::PadFamily::playstation},
-                {input::ControlPreset::classic, true, input::PadFamily::ps3},
-                {input::ControlPreset::modern, true, input::PadFamily::ps3},
+            const input::PromptBindings base_bindings{
+                initial_preset,
+                false,
+                input::display_code_name(input::kPadCode + SDL_CONTROLLER_BUTTON_A, input::PadFamily::xbox),
+                [initial_preset](const char* action) {
+                    return input::action_label_for(action, false, input::PadFamily::xbox, initial_preset);
+                },
             };
             int base_changed = 0;
-            int variants_added = 0;
-            for (const auto& v : variants) {
-                const bool pad = v.pad;
-                const bool modern = v.preset == input::ControlPreset::modern;
-                auto key = [&](const char* action) {
-                    return input::action_label_for(action, pad, v.family, v.preset);
-                };
-                const std::string fwd = key("move_forward"), back = key("move_back"), left = key("move_left"), right = key("move_right");
-                std::string move = fwd.size() == 1 && back.size() == 1 && left.size() == 1 && right.size() == 1
-                                       ? fwd + left + back + right
-                                       : fwd + ", " + left + ", " + back + ", " + right;
-                if (pad) move = "the Left Stick";
-                const std::string look = pad ? "Use the Right Stick" : "Move the mouse";
-                const std::string aim = key("aim"), fire = key("fire"), use = key("interact"), alt = key("alt_fire"),
-                                  rig = key("rig");
-                const std::string run_toggle = key("run_toggle");
-                const std::string confirm_btn = input::display_code_name(input::kPadCode + SDL_CONTROLLER_BUTTON_A, v.family);
-                const std::string struggle = (pad && modern) ? use : key("melee");
-                const std::string kin = modern ? key("kinesis") : use;
-                const std::string move_run =
-                    (run_toggle != "-" && run_toggle != "?")
-                        ? ("Hold " + key("run") + " or press " + run_toggle + " to run.")
-                        : ("Hold " + key("run") + " to run.");
-                const std::string weapon_sel =
-                    !pad ? "Press 1-4 or use the mouse wheel"
-                         : (modern ? ("Use " + key("weapon_prev") + " / " + key("weapon_next")) : "Use the D-pad");
-                const std::pair<const char*, std::string> texts[] = {
-                    {"TAP_TO_CONTINUE", pad ? ("Press " + confirm_btn + " to continue") : "Press any key to continue"},
-                    {"SWIPE", "Press " + struggle},
-                    {"TAP", "Tap " + struggle},
-                    {"SWIPE_HINT", pad ? "D-pad Left / Right for more hints" : "Left / Right arrow keys for more hints"},
-                    {"TUTORIAL_MOVE_TEXT", "Use " + move + " to walk and strafe. " + move_run},
-                    {"TUTORIAL_LOOK_TEXT", look + " to look around."},
-                    {"TUTORIAL_AIM_TEXT", "Hold " + aim + " to raise your weapon. " + look + " to aim at the power box. Press " + fire + " to fire."},
-                    {"TUTORIAL_FIRE_TEXT", "Press " + fire + " with your weapon raised to fire. Target enemy's limbs to kill them quickly."},
-                    {"TUTORIAL_MELEE_TEXT", "Get close to the Power Box, press " + use + " to open it and press " + key("melee") + " to swing your Plasma Saw."},
-                    {"TUTORIAL_PLASMA_SAW_TEXT", "Press " + key("melee") + " to swing the Plasma Saw."},
-                    {"TUTORIAL_STOMP_TEXT", "Get close to the stomp box and press " + key("stomp") + " to smash it open."},
-                    {"TUTORIAL_QUICK_TURN_TEXT", "Press " + key("quick_turn") + " to quickly turn 180 degrees."},
-                    {"TUTORIAL_RELOAD_TEXT", "Press " + key("reload") + " to reload weapon."},
-                    {"TUTORIAL_STASIS_TEXT", modern ? ("Press " + key("stasis") + " to fire a stasis blast at the door.")
-                                                    : ("While aiming, press " + key("stasis") + " to fire a stasis blast at the door.")},
-                    {"TUTORIAL_KINESIS_TEXT", "Press " + kin + " to grab an object with kinesis. Press " + kin + " again to drop it, or " + fire + " to launch it."},
-                    {"TUTORIAL_LOCATOR_TEXT", "Press " + key("locator") + " to access your locator."},
-                    {"TUTORIAL_WEAPON_SELECT_TEXT", weapon_sel + " to select a weapon. " + rig + " opens the RIG."},
-                    {"TUTORIAL_ALT_FIRE_TEXT", "Outside Zero-G, aim and press " + alt + " to switch fire modes."},
-                    {"TUTORIAL_ALT_FIRE_PC_TEXT", "Outside Zero-G, aim and press " + alt + " to switch fire modes."},
-                    {"TUTORIAL_TILT_BUTTON", "Outside Zero-G, aim and press " + alt + " to switch fire modes."},
-                    {"TUTORIAL_ZERO_G_JUMP_TEXT", modern ? ("Look at a walkable surface and press " + key("jump") + " to perform a Zero-G jump.")
-                                                         : ("Aim at a walkable surface and press " + key("jump") + " to perform a Zero-G jump.")},
-                    {"TUTORIAL_BENCH_TEXT", "Approach the Bench and press " + use + " to access the upgrade menu. Upgrading your RIG and weapons with Power Nodes is vital!"},
-                    {"TUTORIAL_STORE_TEXT", "Approach the Store and press " + use + " to go shopping. You can buy new suits, ammo and extra Power Nodes."},
-                    {"TUTORIAL_CORER_TEXT", "Press " + fire + " to fire four sheets of supercharged plasma."},
-                    {"TUTORIAL_CORER_BEAM_TEXT", look + " to direct the concentrated plasma beam."},
-                    {"TUTORIAL_REMOTE_SAW_TEXT", look + " to steer the remote saw"},
-                    {"TUTORIAL_SAW_SHOT_TEXT", "Press " + fire + " to fire a powerful high velocity saw blade."},
-                    {"LOADING_TIP_02", "Outside Zero-G, aim and press " + alt + " to switch fire modes."},
-                    {"LOADING_TIP_06", "Tap " + use + " rapidly if a Swarm attaches to you to kill them."},
-                    {"LOADING_TIP_07", "Press " + kin + " to grab an object with kinesis. Press " + kin + " again to drop it, or " + fire + " to launch it."},
-                    {"LOADING_TIP_08", "Press " + key("locator") + " to access your locator."},
-                    {"LOADING_TIP_09", "While steering the Ripper's Remote Saw you can press " + fire + " at any time to launch the saw straight ahead."},
-                    {"LOADING_TIP_12", "Press " + key("quick_turn") + " to quickly turn 180 degrees."},
-                    {"LOADING_TIP_13", "Press " + key("reload") + " to reload your weapon."},
-                    {"LOADING_TIP_14", look + " to steer the Corer's secondary fire beam attack."},
-                    {"LOADING_TIP_15", "When using the Ripper's secondary fire, press " + fire + " to fire a powerful high velocity saw blade."},
-                    {"LOADING_TIP_16", modern ? ("Press " + key("stasis") + " to fire a stasis blast. Stasis slows down enemies dramatically for a short period of time.")
-                                              : ("Press " + key("stasis") + " while aiming to fire a stasis blast. Stasis slows down enemies dramatically for a short period of time.")},
-                    {"LOADING_TIP_17", weapon_sel + " to select a weapon."},
-                    {"LOADING_TIP_18", modern ? ("In Zero-G, look at a walkable surface and press " + key("jump") + " to jump.")
-                                              : ("In Zero-G, aim at a walkable surface and press " + key("jump") + " to jump.")},
-                };
-                const std::string suf = prompt_suffix(v.preset, pad, v.family);
-                {
-                    std::lock_guard lk(g_pad_text_lock);
-                    for (auto& t : texts) {
-                        add(std::string(t.first) + suf, t.second);
-                        g_pad_text_ids.insert(t.first);
-                        variants_added++;
-                    }
-                }
-                if (!pad && v.preset == initial_preset) {
-                    for (u32 k = 0; k < n; k++) {
-                        u8* e = &d[size_t(k) * stride];
-                        std::string id = db.string(get<u16>(e + o_id));
-                        for (auto& t : texts)
-                            if (id == t.first) put<u16>(e + o_text, db.add_string(t.second)), base_changed++;
-                    }
+            for (u32 k = 0; k < n; k++) {
+                u8* e = &d[size_t(k) * stride];
+                const std::string id = db.string(get<u16>(e + o_id));
+                std::string formatted;
+                if (input::format_prompt(id, base_bindings, input::SwipePromptContext::struggle, formatted)) {
+                    put<u16>(e + o_text, db.add_string(formatted));
+                    base_changed++;
                 }
             }
-            LOGI("strings: %d touch instructions reworded (%d preset/device prompt entries registered)",
-                 base_changed, variants_added);
+            LOGI("strings: %d touch instructions reworded (live dynamic prompt formatting active)", base_changed);
         }
         add("OPTIONS_ANTI_ALIASING", lang.label);
         add("PORT_QUIT_GAME", "Quit");
@@ -617,31 +524,61 @@ bool patch_strings(sbin::Database& db, const Lang& lang) {
     return false;
 }
 
-// Text ids with per-preset / per-device / per-controller-family wording in the string table.
+void on_render_stomp_slash_swipe(cpu::Ctx& c) {
+    const u32 hud = c.reg(0);
+    if (hud >= 0x10000 && mem::range_mapped(hud + 0x220, 1)) {
+        g_swipe_ctx.store(mem::r8(hud + 0x220) == 0 ? input::SwipePromptContext::stomp
+                                                    : input::SwipePromptContext::slash,
+                          std::memory_order_relaxed);
+    }
+}
+
+void on_render_hud_swipe(cpu::Ctx&) {
+    g_swipe_ctx.store(input::SwipePromptContext::struggle, std::memory_order_relaxed);
+}
+
+// Dynamic English prompt resolution reflecting live custom bindings, active device/family,
+// control preset, and stomp-vs-slash-vs-grapple swipe context.
 void on_get_string(cpu::Ctx& c) {
-    u32 ws = c.reg(1);
-    if (ws < 0x10000) return;
-    u32 b = mem::r32(ws), e = mem::r32(ws + 4);
-    if (b < 0x10000 || e <= b || e - b > 96) return;
+    if (!g_pad_text_active.load(std::memory_order_relaxed) || !fn_wstring_assign) return;
+    const u32 ws = c.reg(1), out = c.reg(2);
+    if (ws < 0x10000 || out < 0x10000 || !mem::range_mapped(ws, 8) || !mem::range_mapped(out, 12)) return;
+    const u32 b = mem::r32(ws), e = mem::r32(ws + 4);
+    if (b < 0x10000 || e <= b || e - b > 96 || !mem::range_mapped(b, e - b)) return;
     std::string id;
-    for (u32 p = b; p < e; p += 2) id += char(mem::r16(p));
-    const std::string key = id + prompt_suffix(input::preset(), input::using_pad(), input::pad_family());
-    u32 g = 0;
-    {
-        std::lock_guard lk(g_pad_text_lock);
-        if (!g_pad_text_active || !g_pad_text_ids.count(id)) return;
-        g = g_pad_text_ws[key];
+    id.reserve((e - b) / 2);
+    for (u32 p = b; p < e; p += 2) {
+        const u16 ch = mem::r16(p);
+        if (ch == 0 || ch > 0x7f) return;
+        id += char(ch);
     }
-    if (!g) {
-        g = guest::wstring(key);
-        std::lock_guard lk(g_pad_text_lock);
-        g_pad_text_ws[key] = g;
-    }
-    c.set_reg(1, g);
+    if (!input::is_prompt_id(id)) return;
+    const auto swipe_ctx = (id == "SWIPE")
+                               ? g_swipe_ctx.exchange(input::SwipePromptContext::struggle, std::memory_order_relaxed)
+                               : input::SwipePromptContext::struggle;
+    const bool pad = input::using_pad();
+    const input::PadFamily family = input::pad_family();
+    const input::PromptBindings live{
+        input::preset(),
+        pad,
+        input::display_code_name(input::kPadCode + SDL_CONTROLLER_BUTTON_A, family),
+        [pad](const char* action) { return input::action_label(action, pad); },
+    };
+    std::string formatted;
+    if (!input::format_prompt(id, live, swipe_ctx, formatted)) return;
+    constexpr size_t kMaxPromptUnits = 511;
+    static u32 scratch = 0;
+    if (!scratch) scratch = mem::data_alloc(u32((kMaxPromptUnits + 1) * 2), 2);
+    std::vector<uint16_t> units;
+    input::utf8_to_utf16(formatted, units, kMaxPromptUnits);
+    for (size_t i = 0; i < units.size(); i++) mem::w16(scratch + u32(i * 2), units[i]);
+    mem::w16(scratch + u32(units.size() * 2), 0);
+    cpu::call(fn_wstring_assign, {out, scratch, scratch + u32(units.size() * 2)});
+    cpu::skip_function(c, 1);
 }
 
 // The tutorial box keeps the text it was given when it opened. Its last title / text ids are remembered,
-// and when the device, controller family or preset changes the box is given them again at once.
+// and when the device, controller family, preset, or bindings change, the box is given them again at once.
 u32 g_tut = 0, g_tut_vt = 0, fn_set_tut = 0;
 std::string g_tut_title, g_tut_text;
 std::string read_wstring(u32 ws) {
@@ -660,12 +597,15 @@ void on_set_tutorial_text(cpu::Ctx& c) {
     g_tut_text = read_wstring(c.reg(2));
 }
 void refresh_tutorial_text() {
-    static int last = -1;
-    int state = (input::using_pad() ? 1 : 0) | (int(input::pad_family()) << 1) |
-                ((input::preset() == input::ControlPreset::modern ? 1 : 0) << 3);
-    if (state == last) return;
-    bool first = last < 0;
-    last = state;
+    static int last_state = -1;
+    static unsigned last_gen = 0;
+    const int state = (input::using_pad() ? 1 : 0) | (int(input::pad_family()) << 1) |
+                      ((input::preset() == input::ControlPreset::modern ? 1 : 0) << 3);
+    const unsigned gen = input::binding_generation();
+    if (state == last_state && gen == last_gen) return;
+    const bool first = last_state < 0;
+    last_state = state;
+    last_gen = gen;
     if (first || !g_tut || !fn_set_tut || g_tut_text.empty()) return;
     input::run_on_game_thread([t = g_tut, vt = g_tut_vt, title = g_tut_title, text = g_tut_text](unsigned) {
         if (mem::r32(t) != vt) return;  // the tutorial object is gone
@@ -1412,8 +1352,7 @@ std::shared_ptr<const std::vector<u8>> asset(const std::string& path) {
 
     auto set_pad_text_state = [&](const std::shared_ptr<const std::vector<u8>>& res) {
         if (!lang) return;
-        std::lock_guard lk(g_pad_text_lock);
-        g_pad_text_active = (std::string(lang->dir) == "en-us") && (res != nullptr);
+        g_pad_text_active.store((std::string(lang->dir) == "en-us") && (res != nullptr), std::memory_order_relaxed);
     };
 
     std::lock_guard lk(g_asset_lock);
@@ -1483,8 +1422,18 @@ void install() {
     install_paging();
     fn_set_tut = elf::find("_ZN12TutorialAnim15setTutorialTextERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEES6_");
     if (fn_set_tut) cpu::hook_entry(fn_set_tut, "TutorialAnim::setTutorialText", on_set_tutorial_text);
+    fn_wstring_assign = elf::find("_ZN5eastl12basic_stringIwN2im20StringEASTLAllocatorEE6assignEPKwS5_");
+    if (u32 f = elf::find("_ZN3Hud24renderHUDStompSlashSwipeERN2im14SpriteGraphicsE")) {
+        if (!cpu::hook_entry(f, "Hud::renderHUDStompSlashSwipe", on_render_stomp_slash_swipe))
+            LOGW("control prompts: cannot hook Hud::renderHUDStompSlashSwipe");
+    }
+    if (u32 f = elf::find("_ZN3Hud14renderHUDSwipeERN2im14SpriteGraphicsEffffia")) {
+        if (!cpu::hook_entry(f, "Hud::renderHUDSwipe", on_render_hud_swipe))
+            LOGW("control prompts: cannot hook Hud::renderHUDSwipe");
+    }
     if (u32 f = elf::find("_ZNK2im11StringTable17getStringIfExistsERKN5eastl12basic_stringIwNS_20StringEASTLAllocatorEEERS4_")) {
-        if (!cpu::hook_entry(f, "im::StringTable::getStringIfExists", on_get_string)) LOGW("controller prompts: cannot hook the text lookup");
+        if (!fn_wstring_assign || !cpu::hook_entry(f, "im::StringTable::getStringIfExists", on_get_string))
+            LOGW("control prompts: dynamic prompt hook unavailable; using startup base prompts");
     }
     // the loading screen that waits for a tap: noted while it runs, so any key can stand in for the tap
     if (u32 f = elf::find("_ZN16LayerLoadingWait6updateEi"))

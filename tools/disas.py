@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-"""Disassemble a function (or address range) of the guest lib by symbol name.
+"""Disassemble a function (or address range) of a guest binary by symbol name.
 
-usage: disas.py [--lib PATH] [-s] <symbol|substring|0xADDR> [count]   (or: disas.py LIB.so SYMBOL ...)
+Supports Android ARM32/64 ELF binaries (libDeadSpace.so), iOS 32-bit ARM Mach-O
+binaries (single-arch or FAT/universal), and direct .ipa archives (reads the app
+executable from Info.plist in memory without extracting to disk).
+
+usage: disas.py [--lib PATH] [-s] <symbol|substring|0xADDR> [count]   (or: disas.py LIB SYMBOL ...)
        disas.py [--lib PATH] --grep REGEX
 
   <symbol|substring>  an exact symbol name, else the shortest symbol containing it (candidates are listed)
@@ -9,18 +13,18 @@ usage: disas.py [--lib PATH] [-s] <symbol|substring|0xADDR> [count]   (or: disas
   count               maximum number of instructions (default: the whole function for a symbol, 80 for 0xADDR)
   -s, --symbolize     name the target of every bl/blx (needs c++filt for readable names)
   --grep REGEX        list function symbols whose (mangled) name matches REGEX and exit
-  --lib PATH          the guest library (default: $DS_LIB, else apk/assets/guest_libs/libDeadSpace.so)
+  --lib PATH          the guest library (.so, Mach-O, or .ipa; default: $DS_LIB, else apk/assets/guest_libs/libDeadSpace.so)
 
-The library may also be given as the first argument. Needs: pip install capstone (the ELF file is read
-directly; c++filt from binutils is optional and only makes -s output readable)."""
+The library may also be given as the first argument. Needs: pip install capstone
+(for disassembly; --grep works without capstone; c++filt from binutils is optional)."""
 import bisect
 import os
+import plistlib
 import re
 import struct
 import subprocess
 import sys
-
-from capstone import CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_THUMB, Cs
+import zipfile
 
 LIB = os.environ.get("DS_LIB", "apk/assets/guest_libs/libDeadSpace.so")
 
@@ -44,14 +48,46 @@ def parse_args(argv):
     return opts, rest
 
 
+def load_binary_bytes(path):
+    """Read raw binary bytes from an ELF/Mach-O file, or directly from an .ipa ZIP archive."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4)
+    except OSError as e:
+        sys.exit(f"cannot read the library {path!r}: {e.strerror} (use --lib PATH or set DS_LIB)")
+
+    if head == b"PK\x03\x04" or path.lower().endswith(".ipa"):
+        try:
+            with zipfile.ZipFile(path, "r") as z:
+                names = z.namelist()
+                plists = [n for n in names if n.startswith("Payload/") and n.endswith(".app/Info.plist")]
+                if not plists:
+                    sys.exit(f"{path!r} is a ZIP/IPA archive with no Payload/*.app/Info.plist")
+                app_dir = plists[0][:-len("Info.plist")]
+                pl = plistlib.loads(z.read(plists[0]))
+                exe = pl.get("CFBundleExecutable")
+                if not exe or (app_dir + exe) not in names:
+                    sys.exit(f"cannot find CFBundleExecutable {exe!r} inside {path!r}")
+                return z.read(app_dir + exe)
+        except (OSError, zipfile.BadZipFile, plistlib.InvalidFileException) as e:
+            sys.exit(f"cannot read IPA {path!r}: {e}")
+
+    try:
+        return open(path, "rb").read()
+    except OSError as e:
+        sys.exit(f"cannot read the library {path!r}: {e.strerror} (use --lib PATH or set DS_LIB)")
+
+
 class Elf:
     """Just enough ELF (32 or 64 bit) to list FUNC symbols and map virtual addresses to file offsets."""
 
-    def __init__(self, path):
-        try:
-            self.data = d = open(path, "rb").read()
-        except OSError as e:
-            sys.exit(f"cannot read the library {path!r}: {e.strerror} (use --lib PATH or set DS_LIB)")
+    def __init__(self, path, data=None):
+        if data is None:
+            try:
+                data = open(path, "rb").read()
+            except OSError as e:
+                sys.exit(f"cannot read the library {path!r}: {e.strerror} (use --lib PATH or set DS_LIB)")
+        self.data = d = data
         if d[:4] != b"\x7fELF":
             sys.exit(f"{path!r} is not an ELF file")
         self.is64 = d[4] == 2
@@ -105,6 +141,156 @@ class Elf:
         return self.data[va:va + size]  # no PT_LOAD found: assume virtual address == file offset
 
 
+class MachO:
+    """Just enough 32-bit ARM Mach-O (single or FAT) to list code symbols and map VAs to file offsets."""
+
+    CPU_TYPE_ARM = 12
+    CPU_SUBTYPE_ARM_V7 = 9
+    LC_SEGMENT = 0x1
+    LC_SYMTAB = 0x2
+    LC_ENCRYPTION_INFO = 0x21
+    S_ATTR_PURE_INSTRUCTIONS = 0x80000000
+    S_ATTR_SOME_INSTRUCTIONS = 0x00000400
+    N_ARM_THUMB_DEF = 0x0008
+
+    def __init__(self, path, data):
+        self.path = path
+        magic = struct.unpack_from("<I", data, 0)[0]
+        if magic == 0xBEBAFECA:  # FAT_CIGAM (big-endian universal binary)
+            nfat = struct.unpack_from(">I", data, 4)[0]
+            arm_slices = []
+            for i in range(nfat):
+                cputype, cpusub, off, size, _align = struct.unpack_from(">IIIII", data, 8 + i * 20)
+                if cputype == self.CPU_TYPE_ARM:
+                    arm_slices.append((cpusub, off, size))
+            if not arm_slices:
+                sys.exit(f"{path!r} is a FAT Mach-O with no 32-bit ARM slice")
+            # Prefer ARMv7 (subtype 9), else the highest subtype available.
+            arm_slices.sort(key=lambda s: (s[0] == self.CPU_SUBTYPE_ARM_V7, s[0]), reverse=True)
+            _, off, size = arm_slices[0]
+            data = data[off:off + size]
+            magic = struct.unpack_from("<I", data, 0)[0]
+
+        if magic != 0xFEEDFACE:
+            sys.exit(f"{path!r}: unsupported Mach-O magic {magic:#x} (only 32-bit little-endian ARM supported)")
+
+        self.data = d = data
+        cputype, _cpusub, _ft, ncmds, _sizeofcmds, _flags = struct.unpack_from("<IIIIII", d, 4)
+        if cputype != self.CPU_TYPE_ARM:
+            sys.exit(f"{path!r}: unsupported Mach-O cputype {cputype:#x} (expected ARM32)")
+
+        self.segments = []      # (vmaddr, fileoff, filesz)
+        self.code_sections = {} # 1-based n_sect -> (addr, end_addr)
+        self.symtab = None      # (symoff, nsyms, stroff, strsize)
+        self.encrypted = None   # (cryptoff, cryptsize, cryptid) if cryptid != 0
+
+        pos = 28
+        sect_idx = 0
+        for _ in range(ncmds):
+            if pos + 8 > len(d):
+                break
+            cmd, cmdsize = struct.unpack_from("<II", d, pos)
+            if cmd == self.LC_SEGMENT and cmdsize >= 56:
+                _segname, vmaddr, _vmsz, fileoff, filesz, _mp, _ip, nsects, _fl = struct.unpack_from(
+                    "<16sIIIIIIII", d, pos + 8
+                )
+                if filesz > 0:
+                    self.segments.append((vmaddr, fileoff, filesz))
+                spos = pos + 56
+                for _ in range(nsects):
+                    sect_idx += 1
+                    if spos + 68 > pos + cmdsize:
+                        break
+                    _sname, _gname, saddr, ssize, _soff, _sal, _sr, _snr, sflags = struct.unpack_from(
+                        "<16s16sIIIIIII", d, spos
+                    )
+                    if sflags & (self.S_ATTR_PURE_INSTRUCTIONS | self.S_ATTR_SOME_INSTRUCTIONS):
+                        self.code_sections[sect_idx] = (saddr, saddr + ssize)
+                    spos += 68
+            elif cmd == self.LC_SYMTAB and cmdsize >= 24:
+                self.symtab = struct.unpack_from("<IIII", d, pos + 8)
+            elif cmd == self.LC_ENCRYPTION_INFO and cmdsize >= 20:
+                coff, csize, cryptid = struct.unpack_from("<III", d, pos + 8)
+                if cryptid != 0:
+                    self.encrypted = (coff, csize, cryptid)
+            pos += cmdsize
+
+    def functions(self):
+        """(address|thumb, inferred_size, name) of defined code symbols in executable sections."""
+        if not self.symtab:
+            return []
+        d = self.data
+        symoff, nsyms, stroff, strsize = self.symtab
+        strend = stroff + strsize
+        by_sect = {}
+        for i in range(nsyms):
+            o = symoff + i * 12
+            if o + 12 > len(d):
+                break
+            strx, n_type, n_sect, n_desc, n_value = struct.unpack_from("<IBBHI", d, o)
+            if n_type & 0xE0:  # N_STAB debug entry
+                continue
+            if (n_type & 0x0E) != 0x0E or n_sect not in self.code_sections:  # N_SECT in code section
+                continue
+            s0 = stroff + strx
+            if s0 >= strend:
+                continue
+            s1 = d.find(b"\0", s0, strend)
+            if s1 < 0 or s1 == s0:
+                continue
+            name = d[s0:s1].decode("ascii", "replace")
+            if name.startswith("__Z"):  # normalize Mach-O leading '_' on C++ mangled symbols
+                name = name[1:]
+            thumb = 1 if (n_desc & self.N_ARM_THUMB_DEF) else 0
+            by_sect.setdefault(n_sect, []).append((n_value, thumb, name))
+
+        out = []
+        for n_sect, entries in by_sect.items():
+            _, sect_end = self.code_sections[n_sect]
+            entries.sort(key=lambda e: (e[0], e[2]))
+            unique_addrs = sorted({e[0] for e in entries})
+            next_addr = {}
+            for idx, a in enumerate(unique_addrs):
+                next_addr[a] = unique_addrs[idx + 1] if idx + 1 < len(unique_addrs) else sect_end
+            seen = set()
+            for addr, thumb, name in entries:
+                key = (addr | thumb, name)
+                if key in seen:
+                    continue
+                seen.add(key)
+                sz = max(0, min(next_addr[addr] - addr, 0x4000))
+                out.append((addr | thumb, sz, name))
+        return sorted(out)
+
+    def read(self, va, size):
+        for seg_va, off, filesz in self.segments:
+            if seg_va <= va < seg_va + filesz:
+                start = off + va - seg_va
+                length = min(size, seg_va + filesz - va)
+                if self.encrypted:
+                    coff, csize, cryptid = self.encrypted
+                    if start < coff + csize and start + length > coff:
+                        sys.exit(
+                            f"{self.path!r}: code at {va:#x} (file {start:#x}) is FairPlay-encrypted "
+                            f"(LC_ENCRYPTION_INFO cryptid={cryptid}); use a decrypted binary for disassembly "
+                            f"(--grep still works on symbol names)"
+                        )
+                return self.data[start:start + length]
+        return b""
+
+
+def open_binary(path):
+    data = load_binary_bytes(path)
+    if len(data) < 4:
+        sys.exit(f"{path!r} is too small to be an ELF or Mach-O binary")
+    if data[:4] == b"\x7fELF":
+        return Elf(path, data)
+    magic = struct.unpack_from("<I", data, 0)[0]
+    if magic in (0xFEEDFACE, 0xBEBAFECA):
+        return MachO(path, data)
+    sys.exit(f"{path!r} is not a supported ELF or 32-bit ARM Mach-O binary (magic={data[:4].hex()})")
+
+
 def demangle(names):
     try:
         out = subprocess.run(["c++filt"], input="\n".join(names), capture_output=True, text=True).stdout
@@ -119,8 +305,8 @@ def main(argv):
     if rest and os.path.isfile(rest[0]) and not rest[0].startswith("0x"):
         global LIB
         LIB = rest.pop(0)
-    elf = Elf(LIB)
-    syms = elf.functions()
+    binary = open_binary(LIB)
+    syms = binary.functions()
     if opts["grep"]:
         pattern = re.compile(opts["grep"])
         for name in sorted({s[2] for s in syms if pattern.search(s[2])}):
@@ -167,9 +353,14 @@ def main(argv):
             return hex(a)
         return names[i] + ("" if a == starts[i][0] else "+%#x" % (a - starts[i][0]))
 
+    try:
+        from capstone import CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_THUMB, Cs
+    except ImportError:
+        sys.exit("capstone is required for disassembly (pip install capstone); --grep works without it")
+
     md = Cs(CS_ARCH_ARM, CS_MODE_THUMB if thumb else CS_MODE_ARM)
     print(f"== {name} @ {va:#x} size {size} {'thumb' if thumb else 'arm'}")
-    for i in md.disasm(elf.read(va, size), va):
+    for i in md.disasm(binary.read(va, size), va):
         extra = ""
         if names and i.mnemonic in ("bl", "blx") and i.op_str.startswith("#"):
             extra = "  ; " + target_name(int(i.op_str[1:], 16))[:110]

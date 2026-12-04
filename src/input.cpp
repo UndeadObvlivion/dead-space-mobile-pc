@@ -195,7 +195,7 @@ int code_from_name(const std::string& n) {
     for (int b = 1; b < 8; b++)
         if (const char* m = mouse_name(b); m && n == m) return kMouseCode + b;
     SDL_Scancode sc = SDL_GetScancodeFromName(n.c_str());
-    return sc == SDL_SCANCODE_UNKNOWN ? 0 : int(sc);
+    return (sc == SDL_SCANCODE_UNKNOWN || sc == SDL_SCANCODE_LALT) ? 0 : int(sc);
 }
 // ---- controller bindings (defaults follow the planned modern layout)
 enum PadBind {
@@ -1170,7 +1170,7 @@ void set_binding(int i, int code) {
         settings::set_string(std::string("padbind_") + kPad[idx].b.key, code_name(code));
         return;
     }
-    if (i < 0 || i >= B_COUNT) return;
+    if (i < 0 || i >= B_COUNT || code == int(SDL_SCANCODE_LALT)) return;
     for (int k = 0; k < B_COUNT; k++)
         if (k != i && code > 0 && g_bind[k] == code) {
             g_bind[k] = g_bind[i];
@@ -1697,7 +1697,8 @@ bool event(const SDL_Event& e, SDL_Window* win) {
                 g_capture = -1;
                 return true;
             }
-            code = int(e.key.keysym.scancode);
+            if (e.key.keysym.scancode != SDL_SCANCODE_LALT)
+                code = int(e.key.keysym.scancode);
         } else if (e.type == SDL_MOUSEBUTTONDOWN && mouse_name(e.button.button)) {
             code = kMouseCode + e.button.button;
         }

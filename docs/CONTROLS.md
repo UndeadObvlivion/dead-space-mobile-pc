@@ -76,6 +76,11 @@ Technical details:
   previous working target is retained.
 - **Fixed extra bindings:** `1–4` / mouse wheel (weapons), `Mouse 4` (melee) and middle mouse
   (alt-fire) are fixed extras outside the remappable table.
+- **Reserved keys:** holding `Left Alt` (`SDL_SCANCODE_LALT`) always releases gameplay mouse
+  capture so left-click / drag acts as a single-finger touch pointer (pausing PC gameplay keys
+  while held), so `Left Alt` cannot be bound in **Options -> Controls** or via `port_settings.ini`
+  (`Right Alt` remains bindable). `Esc`, `F8`, `F11` and `F12` are also reserved for pause/back,
+  renderer toggle, fullscreen and screenshots.
 - **Mouse look math:** linear with no acceleration — at 100%, each mouse count turns the camera
   0.05 degrees. **Mouse Smoothing** averages the last 3 frames of movement (same total turn, less
   jitter). **Free Look (Standing)** orbits the camera around Vandal while standing still; moving,

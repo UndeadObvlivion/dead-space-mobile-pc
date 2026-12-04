@@ -134,12 +134,10 @@ with no lights: scene ambient x vertex colour. The native shader implements that
   unshadowed lamp light there is at a pixel), so places no lamp reaches keep the game's own brightness
   instead of just getting darker. A lamp that barely reaches a pixel cannot shadow it strongly, and a
   lamp's own face is never darkened by the light that sits on it.
-- **Texture packs** (Options > Graphics > Texture Packs; setting `texture_packs`; read when the game
-  starts): `mods/textures/<pack>/` next to the exe. Each texture is identified by a hash of its original
-  pixels; a pack holds `<hash>.png` replacement colour textures (any size). `--dump-textures-png` (or
-  `texture_dump=1`) writes every texture the game loads to `mods/textures/_dump/`. The folder's
-  `README.txt` (written by the game) explains this for pack makers. (Derived PBR material maps were tried
-  and removed.)
+- **Texture packs** (Options > Graphics > Texture Packs; setting `texture_packs`; works in both Legacy and
+  Native): external PNG and Reanimated-compatible HD KTX1 texture replacements, plus built-in PNG dumping
+  (`--dump-textures-png`). See [Texture packs and modding guide](TEXTURE_PACKS.md) for folder layout,
+  precedence, dumping instructions and recommended tools. (Derived PBR material maps were tried and removed.)
 - **Bright rooms**: the scene as the game lit it is reduced to one pixel each frame (its average colour).
   In a room the game already lit brightly (average luma above about 0.18, fully by 0.34) the added lamps
   add little, the Light Contrast dimming is nearly off, overlapping lamps are compressed and the vignette

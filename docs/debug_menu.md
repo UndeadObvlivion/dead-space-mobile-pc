@@ -197,7 +197,8 @@ See `--help` for argument formats and all flags. Useful starting points:
   `--shot-dir DIR` automate bounded tests. `--input` also bypasses window-focus
   requirements for scripted input; do not use it for ordinary manual play.
 - `--gltrace FRAME`, `--dump-audio FILE`, `--dump-textures DIR`,
-  `--dump-textures-png` can generate large/private outputs.
+  `--dump-textures-png` can generate large/private outputs (see
+  [TEXTURE_PACKS.md](TEXTURE_PACKS.md) for texture dumping and pack creation).
 - `--crash-test` deliberately crashes. Never use it as a troubleshooting toggle
   while expecting to continue a playthrough.
 

@@ -31,12 +31,9 @@ version numbers, signing-resource changes and whole-APK hashes do not gate impor
 When an APK also contains Reanimated-style HD KTX1 textures under
 `assets/texture_hd/<16-hex>.ktx`, the importer stages them into
 `<game-dir>/texture_hd/` (bounded independently up to 1 GiB) and records
-`hd_ktx_count`/`hd_ktx_bytes` in `IMPORT_INFO.txt`. At runtime, textures are
-matched by 64-bit FNV-1a raw upload hash (dimensions, GL format, and packed
-level-0 upload bytes), decoded on demand via the port's ETC1/ETC2/ATC decoders,
-clamped to the host GPU's `GL_MAX_TEXTURE_SIZE`, and freed from CPU RAM after
-upload. Custom PNG packs in `mods/textures/` take precedence over HD KTX packs,
-and both respect **Options > Graphics > Texture Packs**.
+`hd_ktx_count`/`hd_ktx_bytes` in `IMPORT_INFO.txt`. See
+[Texture packs and modding guide](TEXTURE_PACKS.md) for runtime matching,
+PNG vs. HD KTX1 precedence, and creating custom texture packs.
 
 ARM64-only APKs without a supported ARM32 `libDeadSpace*.so` core are still
 refused before destination creation, as Android ARM64 hosts (`libdsr.so`) are

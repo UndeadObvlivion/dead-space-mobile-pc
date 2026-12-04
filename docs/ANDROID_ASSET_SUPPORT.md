@@ -225,6 +225,7 @@ reference implementation of the Reanimated-compatible raw-upload hash and KTX
 bridge (see below). That removes a major format-recovery unknown, but it is not
 yet integrated or validated against this PC port's upload paths. Do not truncate
 IDs or assume that converting KTX to PNG alone establishes correct mapping.
+*(Status update: on-demand 16-hex HD KTX1 loading is now implemented alongside PNG packs; see [TEXTURE_PACKS.md](TEXTURE_PACKS.md).)*
 
 ## Current importer boundary
 

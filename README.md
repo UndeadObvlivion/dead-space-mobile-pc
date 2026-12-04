@@ -24,7 +24,8 @@ which may be older; check the release notes and the included `BUILD_INFO.txt`.
 - Checkpoint save system, and works with original saved games
 - Runs smoothly on low-end desktops
 - Windows (x86-64) and Linux (x86-64 / ARM64) support
-- Optional Native renderer: dynamic lights, shadows, ambient occlusion, bloom, anti-aliasing, texture packs (PNG and Reanimated HD KTX1)
+- Optional Native renderer: dynamic lights, shadows, ambient occlusion, bloom, anti-aliasing
+- Texture pack support in both Legacy and Native renderers (PNG and Reanimated HD KTX1 — see [docs/TEXTURE_PACKS.md](docs/TEXTURE_PACKS.md))
 - Higher frame rates, skippable cutscenes, Quit button, extended Options menu
 - In-game dev options (god mode, spawn enemies, level select, ...)
 - Many bug fixes and enhancements over the original
@@ -130,6 +131,7 @@ Rough order, not firm:
 - [Installation, saves and uninstalling](docs/INSTALL.md)
 - [Controls configuration, Classic Port preset and input internals](docs/CONTROLS.md)
 - [Rendering: renderers, performance and Native effects](docs/RENDERING.md), [Native preparation](docs/NATIVE_PREPARATION.md)
+- [Texture packs and modding guide (PNG & HD KTX1)](docs/TEXTURE_PACKS.md)
 - [Debug views, console, command line and developer interface](docs/debug_menu.md)
 - [APK import and isolated tests](docs/APK_IMPORT.md), [APK inventory](docs/ANDROID_ASSET_SUPPORT.md)
 - [Save/load reliability](docs/SAVE_LOAD_RELIABILITY.md), [save file format](docs/SAVE_FORMAT.md)

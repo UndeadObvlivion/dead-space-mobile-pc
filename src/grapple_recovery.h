@@ -1,15 +1,15 @@
-// Guard against the native Slasher grapple-start alignment stall (grappleState == 0).
+// Guard against the native Slasher grapple-start alignment stall (GrappleState::slasher_intro).
 //
-// In state 9 / grappleState 0, GameObjectPlayable::updateGrapple waits for
-// aiMoveTowards, aiFaceTowards (|step| <= 0.001 rad), both intro animations
-// finishing (AnimPlayer3D::flags & 2 == 0), and pitch == 0.0f, with no timeout.
+// In PlayableState::grapple / GrappleState::slasher_intro, GameObjectPlayable::updateGrapple waits
+// for aiMoveTowards, aiFaceTowards (|step| <= 0.001 rad), both intro animations
+// finishing (AnimPlayer3D::flags & kAnimFlagAnimating == 0), and pitch == 0.0f, with no timeout.
 // Because ActionGrappleSlasher leaves the Slasher dynamic until
-// stateTransitionGrapple(1) sends AI event 3 (which calls setImmovable(1)),
-// tight geometry + 60 FPS substeps can let Bullet nudge the Slasher slightly
+// stateTransitionGrapple(GrappleState::slasher_swipe_a) sends AI event 3 (which calls
+// setImmovable(1)), tight geometry + 60 FPS substeps can let Bullet nudge the Slasher slightly
 // every tick so aiFaceTowards never converges, softlocking the grapple with no
-// escape prompt. Once both intro animations have finished and state 0 still
+// escape prompt. Once both intro animations have finished and slasher_intro still
 // fails to advance past a short grace window, recover by completing alignment
-// and transitioning to state 1.
+// and transitioning to GrappleState::slasher_swipe_a.
 #pragma once
 
 #include <algorithm>

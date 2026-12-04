@@ -990,6 +990,23 @@ void test_log_paths(const fs::path& root) {
 }
 
 void test_grapple_start_recovery() {
+    // Verify recovered native enum numeric contracts and active-phase bounds.
+    require(int(input::PlayableState::normal) == 0 && int(input::PlayableState::grapple) == 9 &&
+                int(input::PlayableState::grapple_swarm) == 10 &&
+                int(input::PlayableState::dementia_shake_off) == 12 &&
+                int(input::PlayableState::telekinesis) == 0x12,
+            "PlayableState values must match native GameObjectPlayable::State");
+    require(int(input::GrappleState::none) == -1 && int(input::GrappleState::slasher_intro) == 0 &&
+                int(input::GrappleState::slasher_swipe_a) == 1 && int(input::GrappleState::lurker_tap) == 5 &&
+                int(input::GrappleState::swipe_b) == 7 && int(input::GrappleState::count) == 10,
+            "GrappleState values must match native GameObjectPlayable::GrappleState");
+    require(!input::grapple_phase_active(int(input::GrappleState::none)) &&
+                !input::grapple_phase_active(int(input::GrappleState::slasher_intro)) &&
+                !input::grapple_phase_active(int(input::GrappleState::count)),
+            "none, slasher_intro, and count are not active grapple gesture/transition phases");
+    for (int gs = int(input::GrappleState::slasher_swipe_a); gs < int(input::GrappleState::count); ++gs)
+        require(input::grapple_phase_active(gs), "grapple states 1..9 must be active grapple phases");
+
     input::GrappleStartRecovery recovery;
     // Never triggers while either intro animation is still playing, even across long ambush sequences.
     for (int i = 0; i < 600; ++i) {

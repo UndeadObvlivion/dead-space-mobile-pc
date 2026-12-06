@@ -30,6 +30,7 @@
 #include "cpu.h"
 #include "elf_loader.h"
 #include "game_patches.h"
+#include "native_audio.h"
 #include "unlock_hard.h"
 #include "console.h"
 #include "devmode.h"
@@ -249,7 +250,12 @@ int main(int argc, char** argv) {
             if (value.empty() || value.starts_with("--")) file_option_error = true;
             (a == "--apk" ? apk_path : game_dir) = value;
         }
-        else if (a == "--dump-audio") jni::audio_dump(next().c_str());
+        else if (a == "--dump-audio") {
+            const std::string p = next();
+            jni::audio_dump(p.c_str());
+            native_audio::set_dump_path(p.c_str());
+        }
+        else if (a == "--native-audio") native_audio::set_requested(true);
         else if (a == "--data") data = next();
         else if (a == "--no-save") no_save = true;
         else if (a == "--unlock-hard") unlock_hard::set_requested(true);
@@ -798,6 +804,7 @@ int main(int argc, char** argv) {
     g_quit = true;
     native(kActivity, "NativeOnPause", "()V", act);
     native(kActivity, "NativeOnStop", "()V", act);
+    native_audio::shutdown();
     jni::audio_shutdown();
     SDL_GL_DeleteContext(gl);
     SDL_DestroyWindow(win);

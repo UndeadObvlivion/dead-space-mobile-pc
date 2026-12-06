@@ -57,6 +57,7 @@ add_executable(deadspace
     src/solver_init.cpp
     src/subtitle_defaults.cpp
     src/audio_voices.cpp
+    src/native_audio.cpp
     src/sound_base_patch.cpp
     src/unlock_hard.cpp
     src/rig_credits.cpp

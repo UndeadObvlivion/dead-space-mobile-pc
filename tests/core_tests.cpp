@@ -907,6 +907,17 @@ void test_movement_handoff() {
         return false;
     });
     require(!handoff.active(player) && !handoff.active(other), "a failed callback cannot rearm destroyed-player state");
+
+    // Post-cutscene / post-freeze idle movement sync: when gameplay resumes after a lock where
+    // release() was skipped, an idle tick sends one zero EV_MOVE, then stays quiet.
+    require(input::should_send_idle_move_stop(false, false, true),
+            "idle tick after cutscene/freeze resume must send one zero EV_MOVE");
+    require(!input::should_send_idle_move_stop(false, false, false),
+            "subsequent idle ticks after sync must not spam zero EV_MOVE");
+    require(input::should_send_idle_move_stop(false, true, false),
+            "releasing movement keys sends one zero EV_MOVE");
+    require(!input::should_send_idle_move_stop(true, true, true),
+            "actively held movement sends live vector instead of idle stop");
 }
 
 void test_noninteractive_scripted_input() {

@@ -381,6 +381,7 @@ constexpr int kSmoothFrames = 3;
 float g_smooth_x[kSmoothFrames] = {}, g_smooth_y[kSmoothFrames] = {};
 int g_smooth_i = 0;
 bool g_moving = false;
+std::atomic<bool> g_need_move_sync{false};
 bool g_rmb = false, g_lmb = false;
 int g_pending_fire = 0;  // frames left to fire once the weapon is up (LMB while RMB is still raising it)
 u32 g_last_tick_seen = 0;
@@ -667,6 +668,7 @@ void release_port_movement(u32 player, const char* reason) {
         return send_vector2(player, Vector2Action::move, 0, 0, 0, g_movement_release_event);
     });
     if (released) g_free_moving = false;
+    else if (!eligible) g_need_move_sync.store(true, std::memory_order_relaxed);
     if (g_trace)
         LOGI("[input] movement handoff %s player=%08x state=%d route=%d eligible=%d released=%d",
              reason, player, state, route, eligible, released);
@@ -1162,6 +1164,8 @@ void set_gameplay_capture(bool want) {
         g_input_epoch++;
         g_queue.clear();
         g_moving = false;
+    } else {
+        g_need_move_sync.store(true, std::memory_order_relaxed);
     }
     clear_pending_gameplay_input();
 }
@@ -1929,13 +1933,14 @@ bool frame(SDL_Window* win) {
     }
     const bool moving = mx != 0 || my != 0;
     g_run_toggle = update_run_toggle(g_run_toggle, moving, g_rmb);
+    const bool need_sync = g_need_move_sync.exchange(false, std::memory_order_relaxed);
     if (moving) {
         float len = std::sqrt(mx * mx + my * my) / pace;
         bool hold_run = pad_run || bind_down(B_RUN) || (!code_bound(SDL_SCANCODE_RSHIFT) && ks[SDL_SCANCODE_RSHIFT]);
         int run = resolve_run_requested(hold_run, g_run_toggle, my < 0, g_rmb) ? 1 : 0;  // holding aim stops sprinting
         push({EV_MOVE, 0, mx / len, my / len, run});
         g_moving = true;
-    } else if (g_moving) {
+    } else if (should_send_idle_move_stop(moving, g_moving, need_sync)) {
         push({EV_MOVE});
         g_moving = false;
     }

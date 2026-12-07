@@ -183,4 +183,11 @@ inline bool should_capture_gameplay(bool gameplay, bool free_cursor, bool focuse
     return gameplay && !free_cursor && (focused || scripted);
 }
 
+// Emits a single zero EV_MOVE stop on an idle gameplay tick when movement just ended
+// or when gameplay ownership resumed after a scripted freeze/cutscene that prevented
+// releasing our pre-cutscene movement vector during the lock.
+inline bool should_send_idle_move_stop(bool moving_now, bool was_moving, bool need_resume_sync) {
+    return !moving_now && (was_moving || need_resume_sync);
+}
+
 }  // namespace input

@@ -209,7 +209,7 @@ int code_from_name(const std::string& n) {
 }
 // ---- controller bindings (defaults follow the planned modern layout)
 enum PadBind {
-    P_RUN, P_RUN_TOGGLE, P_AIM, P_FIRE, P_STOMP, P_MELEE, P_ALT_FIRE,
+    P_RUN, P_RUN_TOGGLE, P_AIM, P_FIRE, P_MELEE, P_STOMP, P_ALT_FIRE,
     P_INTERACT, P_KINESIS, P_RELOAD, P_STASIS, P_QUICK_TURN, P_JUMP,
     P_WEAPON_PREV, P_WEAPON_NEXT, P_RIG, P_LOCATOR, P_COUNT
 };
@@ -223,8 +223,8 @@ const PadDef kPad[P_COUNT] = {
     {{"run_toggle", "Run (click)", kPadCode + SDL_CONTROLLER_BUTTON_LEFTSTICK}, B_RUN},
     {{"aim", "Aim", kLT}, B_AIM},
     {{"fire", "Fire (aiming)", kRT}, B_FIRE},
-    {{"stomp", "Stomp (not aiming)", kRT}, B_STOMP},
-    {{"melee", "Melee (not aiming)", kPadCode + SDL_CONTROLLER_BUTTON_RIGHTSHOULDER}, B_MELEE},
+    {{"melee", "Melee (not aiming)", kRT}, B_MELEE},
+    {{"stomp", "Stomp (not aiming)", kPadCode + SDL_CONTROLLER_BUTTON_RIGHTSHOULDER}, B_STOMP},
     {{"alt_fire", "Alt Fire (aiming)", kPadCode + SDL_CONTROLLER_BUTTON_RIGHTSHOULDER}, B_ALT_FIRE},
     {{"interact", "Interact", kPadCode + SDL_CONTROLLER_BUTTON_A}, B_INTERACT},
     {{"kinesis", "Kinesis", kPadCode + SDL_CONTROLLER_BUTTON_B}, B_KINESIS},

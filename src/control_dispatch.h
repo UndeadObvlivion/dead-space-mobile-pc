@@ -173,7 +173,7 @@ struct PadCombatFlags {
     bool alt_fire = false;
 };
 
-// Controller combat button dispatch (RT/R2 = fire + stomp, RB/R1 = melee + alt_fire):
+// Controller combat button dispatch (RT/R2 = fire + melee, RB/R1 = stomp + alt_fire):
 //   Held-object priority comes first: fire or melee button throws regardless of aiming,
 //   never also shooting, stomping, swinging or switching mode.
 //   Outside kinesis: fire and alt_fire require aiming; stomp and melee require weapon lowered.

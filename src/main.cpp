@@ -227,7 +227,7 @@ int main(int argc, char** argv) {
     save_io::ProfileLock profile_lock;
     bool no_save = false;
     bool optimized_native_prep = true;
-    std::string assets, lib, data, logfile, shot_dir, apk_path, dev_dir, game_dir;
+    std::string assets, lib, data, logfile, shot_dir, apk_path, ipa_path, dev_dir, game_dir;
     bool file_option_error = false;
     std::vector<u64> shot_frames;
     int fps_arg = -1;  // --fps N overrides the Frame Rate Limit setting
@@ -245,10 +245,10 @@ int main(int argc, char** argv) {
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
         if (a == "--assets") assets = next();
         else if (a == "--lib") lib = next();
-        else if (a == "--apk" || a == "--game-dir") {
+        else if (a == "--apk" || a == "--ipa" || a == "--game-dir") {
             std::string value = next();
             if (value.empty() || value.starts_with("--")) file_option_error = true;
-            (a == "--apk" ? apk_path : game_dir) = value;
+            (a == "--apk" ? apk_path : (a == "--ipa" ? ipa_path : game_dir)) = value;
         }
         else if (a == "--dump-audio") {
             const std::string p = next();
@@ -338,8 +338,10 @@ int main(int argc, char** argv) {
         }
     }
 
-    if (file_option_error || (!game_dir.empty() && (!assets.empty() || !lib.empty())) || (!apk_path.empty() && (!assets.empty() || !lib.empty()))) {
-        std::fputs("Invalid game-file options: --apk/--game-dir need values and cannot be mixed with --assets/--lib. Use --help.\n", stderr);
+    if (file_option_error || (!game_dir.empty() && (!assets.empty() || !lib.empty())) ||
+        (!apk_path.empty() && (!assets.empty() || !lib.empty())) ||
+        (!ipa_path.empty() && (!assets.empty() || !lib.empty()))) {
+        std::fputs("Invalid game-file options: --apk/--ipa/--game-dir need values and cannot be mixed with --assets/--lib. Use --help.\n", stderr);
         return 2;
     }
 #ifndef _WIN32
@@ -378,6 +380,14 @@ int main(int argc, char** argv) {
         if (!apk::import(apk_path, gamedata)) {
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dead Space",
                                      "Could not import the APK. Existing game data was not overwritten.\nUse a fresh --game-dir for another APK.\nSee deadspace.log.", nullptr);
+            return 1;
+        }
+    }
+    if (!ipa_path.empty()) {
+        LOGI("importing iOS/iPad assets from %s ...", logging::display_path(ipa_path).c_str());
+        if (!apk::import_ipa(ipa_path, gamedata + "/ios_assets")) {
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dead Space",
+                                     "Could not import the IPA. Existing iOS assets were not overwritten.\nUse a fresh --game-dir for another IPA.\nSee deadspace.log.", nullptr);
             return 1;
         }
     }

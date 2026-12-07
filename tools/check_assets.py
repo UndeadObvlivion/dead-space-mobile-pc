@@ -9,8 +9,8 @@ import sys
 import zipfile
 
 
-PRIVATE_DIRS = {"apk", "assets", "gamedata", "texture_hd", "userdata"}
-PRIVATE_SUFFIXES = {".apk", ".obb", ".so", ".sb", ".sbin", ".sps", ".sph", ".m3g", ".pvr", ".ktx", ".wav", ".mp3", ".raw"}
+PRIVATE_DIRS = {"apk", "assets", "gamedata", "ios_assets", "published_ipad", "published_ipad2", "published_low", "texture_hd", "userdata"}
+PRIVATE_SUFFIXES = {".apk", ".ipa", ".obb", ".so", ".sb", ".sbin", ".sps", ".sph", ".fsb", ".fev", ".m3g", ".pvr", ".ktx", ".wav", ".mp3", ".raw"}
 
 
 def path_problem(name):
@@ -34,6 +34,16 @@ def content_problem(stream, depth=0):
     stream.seek(0)
     if head.startswith(b"dex\n"):
         return "Android DEX content"
+    if head.startswith(b"FSB4"):
+        return "FMOD FSB4 sound bank content"
+    if len(head) >= 8 and head[:4] in (b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xce"):
+        endian = "<" if head[:4] == b"\xce\xfa\xed\xfe" else ">"
+        if struct.unpack(endian + "I", head[4:8])[0] == 12:  # CPU_TYPE_ARM (32-bit iOS executable)
+            return "32-bit ARM Mach-O content"
+    if len(head) >= 20 and head[:4] == b"\xca\xfe\xba\xbe":
+        nfat = struct.unpack(">I", head[4:8])[0]
+        if 1 <= nfat <= 16 and struct.unpack(">I", head[8:12])[0] == 12:
+            return "32-bit ARM FAT Mach-O content"
     if len(head) >= 20 and head[:5] == b"\x7fELF\x01" and head[5] in (1, 2):
         endian = "<" if head[5] == 1 else ">"
         if struct.unpack(endian + "H", head[18:20])[0] == 40:

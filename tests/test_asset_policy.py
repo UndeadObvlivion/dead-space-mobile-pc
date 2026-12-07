@@ -18,7 +18,8 @@ spec.loader.exec_module(policy)
 
 class AssetPolicyTests(unittest.TestCase):
     def test_private_paths(self):
-        for name in ("Game.APK", "x/game.obb", "gamedata/file", "assets/file", "x/userdata/save",
+        for name in ("Game.APK", "Game.IPA", "x/game.obb", "gamedata/file", "assets/file", "ios_assets/file",
+                     "published_ipad2/tex.png", "x/userdata/save", "weapons.fsb", "deadspace.fev",
                      "texture_hd/0123456789abcdef.ktx", "hd/pack.ktx", "export.wav", "clip.mp3", "audio.raw",
                      "mods/textures/_dump/123.png", "texture.m3g", "data.sbin", "soundBase.sb",
                      "subtitles.sb", "clip.sps", "clip.sph", "libDeadSpace.so", "deadspace.bin",
@@ -40,6 +41,14 @@ class AssetPolicyTests(unittest.TestCase):
         self.assertIsNone(policy.content_problem(io.BytesIO(elf)))
         elf[18] = 183  # EM_AARCH64
         self.assertIsNone(policy.content_problem(io.BytesIO(elf)))
+        # 32-bit ARM Mach-O & FSB4 are rejected; 64-bit host Mach-O (macOS arm64 binary) is allowed.
+        self.assertIsNotNone(policy.content_problem(io.BytesIO(b"FSB4" + b"\x00" * 44)))
+        macho32 = b"\xce\xfa\xed\xfe" + (12).to_bytes(4, "little") + b"\x00" * 24
+        self.assertIsNotNone(policy.content_problem(io.BytesIO(macho32)))
+        fat_arm = b"\xca\xfe\xba\xbe" + (2).to_bytes(4, "big") + (12).to_bytes(4, "big") + b"\x00" * 20
+        self.assertIsNotNone(policy.content_problem(io.BytesIO(fat_arm)))
+        macho64 = b"\xcf\xfa\xed\xfe" + (0x0100000c).to_bytes(4, "little") + b"\x00" * 24
+        self.assertIsNone(policy.content_problem(io.BytesIO(macho64)))
 
     def test_archive_contents(self):
         for name, rejected in (("assets/private.txt", True), ("classes.dex", True), ("deadspace.exe", False)):

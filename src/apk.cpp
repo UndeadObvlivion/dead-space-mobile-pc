@@ -38,7 +38,9 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr uint64_t max_member = 128ull * 1024 * 1024;
+constexpr uint64_t max_ipa_member = 256ull * 1024 * 1024;  // music.fsb is ~130.3 MiB
 constexpr uint64_t max_assets = 1024ull * 1024 * 1024;
+constexpr uint64_t max_ipa_assets = 1536ull * 1024 * 1024;
 constexpr uint64_t max_hd_assets = 1024ull * 1024 * 1024;
 constexpr uint64_t max_directory = 32ull * 1024 * 1024;
 
@@ -174,10 +176,10 @@ void list_entries(Archive& a) {
     require(at == central.size(), "ZIP directory size/count mismatch");
 }
 
-std::vector<uint8_t> extract(Archive& a, const Entry& e) {
+std::vector<uint8_t> extract(Archive& a, const Entry& e, uint64_t member_limit = max_member) {
     require(!(e.flags & 1), "encrypted member is unsupported: " + e.name);
     require(e.method == 0 || e.method == 8, "unsupported compression for " + e.name);
-    require(e.csize <= max_member && e.usize <= max_member, "member exceeds 128 MiB import limit: " + e.name);
+    require(e.csize <= member_limit && e.usize <= member_limit, "member exceeds import size limit: " + e.name);
     require(((e.attributes >> 16) & 0170000) != 0120000, "symlink member is not a game asset: " + e.name);
     uint8_t h[30];
     require(read_at(a, e.local_off, h, sizeof h) && rd32(h) == 0x04034b50, "invalid local header: " + e.name);
@@ -590,6 +592,146 @@ bool import(const std::string& apk_path, const std::string& destination, ImportF
         return true;
     } catch (const std::exception& error) {
         LOGE("[apk-import] FAILED: %s", error.what());
+        return false;
+    }
+}
+
+bool import_ipa(const std::string& ipa_path, const std::string& destination, ImportFaults* faults) {
+    try {
+        require(!ipa_path.empty() && !destination.empty(), "IPA source and iOS asset destination are required");
+        Archive archive;
+        archive.file.open(path(ipa_path), std::ios::binary);
+        require(bool(archive.file), "cannot open IPA: " + clean(ipa_path));
+        list_entries(archive);
+
+        // Locate the single Payload/<App>.app/ bundle root.
+        std::set<std::string> app_roots;
+        for (const auto& e : archive.entries) {
+            if (!e.name.starts_with("Payload/")) continue;
+            const size_t slash = e.name.find('/', 8);
+            if (slash == std::string::npos) continue;
+            const std::string app_dir = e.name.substr(0, slash + 1);
+            if (folded(app_dir).ends_with(".app/")) app_roots.insert(app_dir);
+        }
+        require(app_roots.size() == 1, app_roots.empty() ? "IPA has no Payload/*.app/ bundle"
+                                                         : "IPA has ambiguous multiple Payload/*.app/ bundles");
+        const std::string app_root = *app_roots.begin();
+
+        struct StagedAsset {
+            const Entry* entry = nullptr;
+            std::string dest_rel;
+        };
+        std::vector<StagedAsset> assets;
+        const Entry* info_plist = nullptr;
+        uint64_t bytes = 0;
+        bool has_published = false, has_burst_rifle = false, has_survival_maps = false;
+        size_t ipad2_count = 0, ipad_count = 0, fsb_count = 0, skipped = 0;
+
+        for (const auto& e : archive.entries) {
+            if (e.name.back() == '/' || !e.name.starts_with(app_root)) continue;
+            const std::string rel = e.name.substr(app_root.size());
+            if (rel.empty()) continue;
+            if (rel == "Info.plist") {
+                info_plist = &e;
+                continue;
+            }
+            const bool in_pub = rel.starts_with("published/");
+            const bool in_ipad2 = rel.starts_with("published_ipad2/");
+            const bool in_ipad = rel.starts_with("published_ipad/");
+            if (!in_pub && !in_ipad2 && !in_ipad) continue;
+
+            // Never import packaged saves/var/userdata if present inside a modified archive.
+            const std::string lower = folded(rel);
+            const size_t first_slash = lower.find('/');
+            const std::string sub = first_slash != std::string::npos ? lower.substr(first_slash + 1) : std::string{};
+            if (sub == "var" || sub == "userdata" || sub.starts_with("var/") || sub.starts_with("userdata/")) {
+                ++skipped;
+                continue;
+            }
+            require(e.usize <= max_ipa_member && bytes <= max_ipa_assets - e.usize,
+                    "iOS asset collection exceeds bounded import limits");
+            bytes += e.usize;
+            assets.push_back({&e, rel});
+            if (in_pub) has_published = true;
+            if (in_ipad2) ++ipad2_count;
+            if (in_ipad) ++ipad_count;
+            if (lower.ends_with(".fsb")) ++fsb_count;
+            if (lower.find("burst_rifle") != std::string::npos) has_burst_rifle = true;
+            if (lower.find("/maps/") != std::string::npos && lower.find("survival") != std::string::npos)
+                has_survival_maps = true;
+        }
+        require(has_published, "IPA has no published/ game asset tree");
+        if (skipped) LOGW("[ipa-import] excluded %zu packaged profile/save files; no userdata imported", skipped);
+
+        std::string plist_hash;
+        if (info_plist) {
+            auto plist_bytes = extract(archive, *info_plist, max_ipa_member);
+            plist_hash = sha256::digest(plist_bytes);
+        }
+
+        fs::path dest = fs::absolute(path(destination)).lexically_normal();
+        while (!dest.has_filename() && dest != dest.root_path()) dest = dest.parent_path();
+        require(dest.has_filename() && dest != dest.root_path() && plain(dest),
+                "unsafe/reparse iOS asset destination: " + clean(destination));
+        for (auto ancestor = dest.parent_path(); !ancestor.empty();) {
+            require(plain(ancestor) || is_macos_system_symlink(ancestor),
+                    "unsafe/reparse destination ancestor: " + clean(text(ancestor)));
+            auto parent = ancestor.parent_path();
+            if (parent == ancestor) break;
+            ancestor = parent;
+        }
+#ifdef _WIN32
+        {
+            const fs::path stage_sample = dest.parent_path() / ".ds-0000";
+            auto check_both = [&](const std::string& rel) {
+                check_windows_path_length(dest, rel);
+                check_windows_path_length(stage_sample, rel);
+            };
+            for (const auto& item : assets) check_both(item.dest_rel);
+            check_both("IMPORT_INFO.txt");
+        }
+#endif
+        fs::create_directories(dest.parent_path());
+        Stage stage;
+        stage.root = new_stage(dest.parent_path());
+        for (const auto& item : assets)
+            write_new(stage.root / path(item.dest_rel), extract(archive, *item.entry, max_ipa_member), faults);
+        std::string info = "format=1\nipa_filename=" + clean(text(path(ipa_path).filename())) +
+                           "\napp_root=" + clean(app_root) +
+                           "\nasset_count=" + std::to_string(assets.size()) +
+                           "\nasset_bytes=" + std::to_string(bytes) +
+                           "\nhas_ipad2_hd=" + (ipad2_count ? "1" : "0") +
+                           "\nipad2_count=" + std::to_string(ipad2_count) +
+                           "\nipad_count=" + std::to_string(ipad_count) +
+                           "\nfsb_count=" + std::to_string(fsb_count) +
+                           "\nhas_burst_rifle=" + (has_burst_rifle ? "1" : "0") +
+                           "\nhas_survival_maps=" + (has_survival_maps ? "1" : "0") + "\n";
+        if (!plist_hash.empty()) info += "info_plist_sha256=" + plist_hash + "\n";
+        write_new(stage.root / "IMPORT_INFO.txt", info, faults);
+
+        if (fs::exists(dest)) {
+            require(plain(dest) && fs::is_directory(dest), "existing iOS destination is not a plain directory");
+            bool same = same_tree(stage.root / "published", dest / "published") &&
+                        fs::exists(dest / "published_ipad2") == (ipad2_count > 0) &&
+                        (ipad2_count == 0 || same_tree(stage.root / "published_ipad2", dest / "published_ipad2")) &&
+                        fs::exists(dest / "published_ipad") == (ipad_count > 0) &&
+                        (ipad_count == 0 || same_tree(stage.root / "published_ipad", dest / "published_ipad"));
+            require(same, "iOS asset destination already exists with different or incomplete data; nothing overwritten. "
+                          "Choose a fresh --game-dir: " + clean(text(dest)));
+            LOGI("[ipa-import] REUSED identical existing iOS assets path=%s; files/metadata left unchanged",
+                 logging::display_path(dest).c_str());
+            return true;
+        }
+        require(!(faults && faults->publish_error), "synthetic publication failure; destination unchanged");
+        require(plain(dest), "unsafe/reparse iOS destination before publication: " + logging::display_path(dest));
+        publish(stage.root, dest);
+        stage.root.clear();
+        LOGI("[ipa-import] COMMITTED %zu assets (%llu bytes; ipad2_hd=%zu fsb=%zu burst_rifle=%d survival=%d) path=%s",
+             assets.size(), (unsigned long long)bytes, ipad2_count, fsb_count, has_burst_rifle ? 1 : 0,
+             has_survival_maps ? 1 : 0, logging::display_path(dest).c_str());
+        return true;
+    } catch (const std::exception& error) {
+        LOGE("[ipa-import] FAILED: %s", error.what());
         return false;
     }
 }

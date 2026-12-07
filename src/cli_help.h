@@ -19,11 +19,13 @@ Game files and profiles:
   --assets DIR               Extracted assets directory (gamedata/assets).
   --lib FILE                 Matching libDeadSpace.so (gamedata/libDeadSpace.so).
   --apk FILE                 Import a supported ARM32 APK (original, legacy, or Reanimated).
+  --ipa FILE                 Import optional iOS/iPad assets into <game-dir>/ios_assets/
+                             (HD textures, FSB4 audio banks, iOS-only assets; no Mach-O).
   --game-dir DIR             Game-data root for import OR reuse (assets + library).
                              Default: gamedata beside executable. No profile change.
-  --import-only              With --apk and explicit --game-dir: extract and exit
+  --import-only              With --apk/--ipa and explicit --game-dir: extract and exit
                              BEFORE SDL/game/profile/log/crash initialization.
-                             Only --apk, --game-dir, --verbose accepted in this mode.
+                             Only --apk, --ipa, --game-dir, --verbose accepted in this mode.
   --data DIR                 Userdata root: saves AND port_settings.ini.
                              Default: userdata beside the executable.
   --no-save                  Play on a disposable copy of that userdata root.

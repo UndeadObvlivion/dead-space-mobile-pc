@@ -108,12 +108,36 @@ void test_vo_chaining_and_looping() {
     assert(out[1023 * 2] == 0);
 }
 
+void test_output_rate_and_buffer_frames() {
+    assert(audio_mixer::sanitize_buffer_frames(0) == 512);
+    assert(audio_mixer::sanitize_buffer_frames(-64) == 512);
+    assert(audio_mixer::sanitize_buffer_frames(100) == 256);
+    assert(audio_mixer::sanitize_buffer_frames(256) == 256);
+    assert(audio_mixer::sanitize_buffer_frames(512) == 512);
+    assert(audio_mixer::sanitize_buffer_frames(700) == 1024);
+    assert(audio_mixer::sanitize_buffer_frames(1024) == 1024);
+    assert(audio_mixer::sanitize_buffer_frames(9000) == 4096);
+
+    // 48 kHz native output rate resampling from 22,050 Hz source clip (100 ms -> ~4800 output frames)
+    audio_mixer::Mixer mixer(48000);
+    auto clip = make_dc_clip(2205, 0.5f, 22050, 1);
+    const int h = mixer.play_sfx("rate48", clip, 0, {}, 5.0f, 30.0f);
+    assert(h >= 0);
+    std::vector<std::int16_t> out(2600 * 2);
+    mixer.mix_s16(out.data(), 2400);  // 50 ms -> still playing
+    assert(mixer.is_playing(h, "rate48"));
+    assert(out[1200 * 2] > 2000);
+    mixer.mix_s16(out.data(), 2600);  // 104 ms total -> finished
+    assert(!mixer.is_playing(h, "rate48"));
+}
+
 }  // namespace
 
 int main() {
     test_spatial_math();
     test_polyphony_and_handles();
     test_vo_chaining_and_looping();
+    test_output_rate_and_buffer_frames();
     std::puts("audio_mixer_tests: PASS");
     return 0;
 }

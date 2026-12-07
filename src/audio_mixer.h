@@ -17,10 +17,28 @@
 namespace audio_mixer {
 
 constexpr std::size_t kMaxSfxVoices = 48;
+constexpr std::uint32_t kDefaultOutputRate = 48000;
+constexpr std::uint32_t kDumpOutputRate = 44100;
+constexpr std::uint16_t kDefaultBufferFrames = 512;
+constexpr std::uint16_t kMinBufferFrames = 256;
+constexpr std::uint16_t kMaxBufferFrames = 4096;
 constexpr float kSfxBaseScale = 0.5f;  // Matches im::SoundManager::playSound (0x1c9ec8)
 constexpr float kDefaultMinRange = 5.0f;
 constexpr float kDefaultMaxRange = 30.0f;
 constexpr float kPi = 3.14159265358979323846f;
+
+// Normalizes an optional audio_buffer_frames setting to an SDL-safe power-of-two frame count.
+// Values <= 0 select kDefaultBufferFrames.
+inline std::uint16_t sanitize_buffer_frames(int requested) {
+    if (requested <= 0) return kDefaultBufferFrames;
+    if (requested <= int(kMinBufferFrames)) return kMinBufferFrames;
+    if (requested >= int(kMaxBufferFrames)) return kMaxBufferFrames;
+    std::uint16_t p = kMinBufferFrames;
+    while (p < std::uint16_t(requested) && p < kMaxBufferFrames) {
+        p = std::uint16_t(p << 1);
+    }
+    return p;
+}
 
 struct Vec3 {
     float x = 0.0f, y = 0.0f, z = 0.0f;

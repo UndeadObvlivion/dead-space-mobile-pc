@@ -20,6 +20,7 @@
 #include "host_file.h"
 #include "log.h"
 #include "memory.h"
+#include "settings.h"
 #include "sound_base_patch.h"
 #include "sps_decode.h"
 
@@ -237,20 +238,26 @@ void ensure_initialized() {
     }
 
     SDL_AudioSpec want{}, have{};
-    want.freq = 44100;
+    const bool dumping = !g_dump_path.empty();
+    const int cfg_buf = settings::get_int("audio_buffer_frames", 0);
+    want.freq = int(dumping ? audio_mixer::kDumpOutputRate : audio_mixer::kDefaultOutputRate);
     want.format = AUDIO_S16SYS;
     want.channels = 2;
-    want.samples = 512;
+    want.samples = audio_mixer::sanitize_buffer_frames(cfg_buf);
     want.callback = sdl_audio_callback;
-    g_dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
+    const int allowed_changes =
+        dumping ? 0 : (SDL_AUDIO_ALLOW_FREQUENCY_CHANGE | (cfg_buf <= 0 ? SDL_AUDIO_ALLOW_SAMPLES_CHANGE : 0));
+    g_dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, allowed_changes);
     if (!g_dev) {
         LOGE("native audio: SDL_OpenAudioDevice failed: %s", SDL_GetError());
         return;
     }
-    g_mixer.set_output_rate(u32(have.freq > 0 ? have.freq : 44100));
+    const u32 out_rate = u32(have.freq > 0 ? have.freq : want.freq);
+    g_mixer.set_output_rate(out_rate);
     SDL_PauseAudioDevice(g_dev, 0);
-    LOGI("native audio: SDL2 host mixer started (%d Hz, %d ch, %u frames, %u SFX slots + VO + Music)",
-         have.freq, int(have.channels), unsigned(have.samples), unsigned(audio_mixer::kMaxSfxVoices));
+    LOGI("native audio: SDL2 host mixer started (%u Hz, %d ch, %u frames [%s], %u SFX slots + VO + Music)",
+         unsigned(out_rate), int(have.channels), unsigned(have.samples),
+         cfg_buf > 0 ? "configured" : "auto", unsigned(audio_mixer::kMaxSfxVoices));
 }
 
 int play_event_internal(const std::string& name, const audio_mixer::Vec3& pos) {

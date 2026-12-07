@@ -101,10 +101,12 @@ def main():
         args.build_dir / executable: executable,
         root / "README.md": "README.md",
         root / "docs" / "DEVELOPMENT.md": "DEVELOPMENT.md",
-        root / "docs" / "licenses" / "Boost-1.0.txt": "licenses/Boost-1.0.txt",
     }
-    # Optional for exact-tag backfills predating this documentation. Never copy
-    # the docs directory wholesale; diagnostics and private fixtures stay out.
+    # Optional for exact-tag backfills predating or outliving specific docs/notices.
+    # Never copy the docs directory wholesale; diagnostics and private fixtures stay out.
+    boost_license = root / "docs" / "licenses" / "Boost-1.0.txt"
+    if boost_license.exists():
+        files[boost_license] = "licenses/Boost-1.0.txt"
     credits_file = root / "CREDITS.md"
     if credits_file.exists():
         files[credits_file] = "CREDITS.md"

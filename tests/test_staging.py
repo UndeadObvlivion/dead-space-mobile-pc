@@ -45,7 +45,7 @@ class StagingTests(unittest.TestCase):
         self.build = self.root / "build"
         self.output = self.root / "staging"
         sources = [self.build / "deadspace.exe", self.root / "README.md",
-                   self.root / "docs/DEVELOPMENT.md", self.root / "docs/licenses/Boost-1.0.txt"]
+                   self.root / "docs/DEVELOPMENT.md"]
         sources += [self.root / "external/dynarmic" / name for name in staging.BUNDLED_NOTICES]
         sources += [self.root / "mingw/share/licenses" / name / "LICENSE" for name in staging.MINGW_NOTICES]
         for path in sources:

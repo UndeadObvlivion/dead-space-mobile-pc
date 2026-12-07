@@ -61,7 +61,7 @@ jobs:
           apt-get update
           apt-get install --no-install-recommends -y \
             ca-certificates git build-essential cmake ninja-build \
-            python3 libsdl2-dev libboost-dev zlib1g-dev libgl-dev \
+            python3 libsdl2-dev zlib1g-dev libgl-dev \
             file binutils unzip
           # Container runs as root over a host-owned bind-mounted workspace.
           git config --system --add safe.directory '*'
@@ -136,7 +136,6 @@ jobs:
             mingw-w64-x86_64-ninja
             mingw-w64-x86_64-python
             mingw-w64-x86_64-SDL2
-            mingw-w64-x86_64-boost
             mingw-w64-x86_64-zlib
       - name: Configure, build and test Windows
         shell: msys2 {0}

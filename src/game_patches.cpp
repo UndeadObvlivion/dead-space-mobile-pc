@@ -31,6 +31,7 @@
 #include "solver_init.h"
 #include "subtitle_defaults.h"
 #include "audio_voices.h"
+#include "native_audio.h"
 #include "sound_base_patch.h"
 #include "unlock_hard.h"
 
@@ -1388,7 +1389,12 @@ std::shared_ptr<const std::vector<u8>> asset(const std::string& path) {
 void install() {
     solver::install_joint_row_clear();
     if (!subtitle_defaults::install()) LOGW("subtitle defaults: unrecognized game code; defaults unchanged");
-    if (!audio_voices::install()) LOGW("audio voices: unrecognized game code; voice limit unchanged");
+    if (native_audio::requested()) {
+        if (!native_audio::install()) LOGW("native audio: unavailable; falling back to legacy audio");
+    }
+    if (!native_audio::active()) {
+        if (!audio_voices::install()) LOGW("audio voices: unrecognized game code; voice limit unchanged");
+    }
     if (!unlock_hard::install()) LOGW("unlock-hard: unrecognized game code; Hard difficulty unchanged");
     g_rig_credits_ready = rig_credits::install();
     // GameObjectPlayable::onUpdate shows the navigation line by itself after the player has been idle for

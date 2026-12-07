@@ -291,6 +291,20 @@ void test_hook_entry_pc_relative_ldr() {
     require(!cpu::hook_entry(bad_ldrpc, "bad_ldrpc", [](cpu::Ctx&) {}), "LDR PC prologue must be rejected");
     u32 bad_addpc = emit_arm({0xE92D4010u, 0xE08F0000u});   // push {r4, lr}; add r0, pc, r0
     require(!cpu::hook_entry(bad_addpc, "bad_addpc", [](cpu::Ctx&) {}), "ADD PC prologue must be rejected");
+
+    // Case E: replace_function handles prologues with PC-relative BL (e.g. SoundManager::stopAllOneShotSounds).
+    u32 bl_prologue = emit_arm({0xE92D41F0u, 0xEBFFFFA1u, 0xE8BD81F0u});
+    static u32 replaced_arg = 0;
+    replaced_arg = 0;
+    require(cpu::replace_function(bl_prologue, "test_replace_bl", [](cpu::Ctx& c) {
+                replaced_arg = c.arg(0);
+                c.ret(c.arg(0) + 42u);
+            }),
+            "replace_function must accept PC-relative BL in prologue");
+    require(cpu::call(bl_prologue, {100u}) == 142u, "replaced function returns host handler value");
+    require(replaced_arg == 100u, "replaced function received original arg0");
+    require(!cpu::replace_function(bl_prologue | 1u, "test_replace_thumb", [](cpu::Ctx&) {}),
+            "replace_function must reject Thumb addresses");
 }
 
 }  // namespace

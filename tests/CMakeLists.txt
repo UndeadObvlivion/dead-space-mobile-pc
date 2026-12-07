@@ -193,6 +193,16 @@ target_include_directories(ios_asset_decoders_tests PRIVATE ../src)
 add_test(NAME ios_asset_decoders COMMAND ios_asset_decoders_tests)
 set_tests_properties(ios_asset_decoders PROPERTIES TIMEOUT 60)
 
+add_executable(sps_decode_tests sps_decode_tests.cpp)
+target_include_directories(sps_decode_tests PRIVATE ../src)
+add_test(NAME sps_decode COMMAND sps_decode_tests)
+set_tests_properties(sps_decode PROPERTIES TIMEOUT 60)
+
+add_executable(audio_mixer_tests audio_mixer_tests.cpp)
+target_include_directories(audio_mixer_tests PRIVATE ../src)
+add_test(NAME audio_mixer COMMAND audio_mixer_tests)
+set_tests_properties(audio_mixer PROPERTIES TIMEOUT 60)
+
 if (DEADSPACE_BUILD_APP)
     add_executable(jit_execution_tests jit_execution_tests.cpp ../src/cpu.cpp ../src/memory.cpp ../src/log.cpp)
     target_include_directories(jit_execution_tests PRIVATE ../src)

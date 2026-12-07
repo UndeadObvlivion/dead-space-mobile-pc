@@ -60,6 +60,7 @@ Developer options (see docs/debug_menu.md):
   --shots FRAMES            Capture comma-separated frame numbers.
   --shot-dir DIR            Scripted screenshot directory (default: shots).
   --dump-audio FILE         Dump streamed game audio to FILE.
+  --native-audio            Experimental: use host SDL2 mixer instead of guest EAAudioCore.
   --dump-textures DIR       Dump compressed texture payloads to DIR.
   --dump-textures-png        Dump decoded textures into mods/textures/_dump.
   --crash-test              Intentionally crash to test reporting. NOT gameplay.

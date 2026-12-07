@@ -397,6 +397,17 @@ bool hook_entry(u32 addr, const std::string& name, HleFn fn) {
     return true;
 }
 
+bool replace_function(u32 addr, const std::string& name, HleFn fn) {
+    if (addr & 1) {
+        LOGE("replace %s: Thumb functions are not supported", name.c_str());
+        return false;
+    }
+    u32 svc_stub = register_hle("replace:" + name, fn);
+    mem::w32(addr, mem::r32(svc_stub));   // SVC #n
+    mem::w32(addr + 4, 0xE12FFF1E);       // BX LR
+    return true;
+}
+
 // ---------------------------------------------------------------- kuser helpers
 static void kuser_cmpxchg(Ctx& c) {
     u32 oldv = c.reg(0), newv = c.reg(1), ptr = c.reg(2);

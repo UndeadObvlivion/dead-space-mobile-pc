@@ -75,6 +75,10 @@ void thread_detach();
 // then continues normally unless the handler calls skip_function. Must be installed before the
 // function first executes.
 bool hook_entry(u32 addr, const std::string& name, HleFn fn);
+// Replaces an ARM-mode guest function at addr (must be >= 8 bytes) directly with "SVC #n; BX LR"
+// so it runs `fn` and returns immediately without ever executing the original body. Unlike
+// hook_entry, this works regardless of PC-relative instructions in the function prologue.
+bool replace_function(u32 addr, const std::string& name, HleFn fn);
 // Inside a hook_entry handler: return `ret` to the caller without running the hooked function.
 void skip_function(Ctx& c, u32 ret);
 // Debug: log every GL entry point call (name + first 8 argument words) while on.

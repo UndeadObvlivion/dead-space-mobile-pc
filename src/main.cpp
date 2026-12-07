@@ -554,7 +554,7 @@ int main(int argc, char** argv) {
     auto act = jni::activity();
     // Activity.onCreate (MainActivity) then DeadSpaceActivity's audio startup
     native(kActivity, "NativeOnCreate", "()V", act);
-    {
+    if (!native_audio::active()) {
         const int rate = 44100, channels = 2, frames = 2048;
         jni::audio_open(rate, channels, frames);
         auto track = jni::make("android/media/AudioTrack");

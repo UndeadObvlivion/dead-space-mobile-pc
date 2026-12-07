@@ -307,12 +307,12 @@ void start_music_event(const std::string& name) {
 
 void hk_on_app_create(cpu::Ctx& c) {
     ensure_initialized();
-    cpu::skip_function(c, 0);
+    c.ret(0);
 }
 
 void hk_shutdown(cpu::Ctx& c) {
     shutdown();
-    cpu::skip_function(c, 0);
+    c.ret(0);
 }
 
 void hk_on_update(cpu::Ctx& c) {
@@ -328,7 +328,7 @@ void hk_on_update(cpu::Ctx& c) {
         const std::string cue = g_queued_music_event;
         start_music_event(cue);
     }
-    cpu::skip_function(c, 0);
+    c.ret(0);
 }
 
 void hk_play_sound(cpu::Ctx& c) {
@@ -336,7 +336,7 @@ void hk_play_sound(cpu::Ctx& c) {
     const std::string name = read_guest_wstring(c.arg(0));
     const audio_mixer::Vec3 pos = read_guest_vec3(c.arg(1));
     const int handle = play_event_internal(name, pos);
-    cpu::skip_function(c, u32(handle));
+    c.ret(u32(handle));
 }
 
 void hk_stop_sfx(cpu::Ctx& c) {
@@ -344,7 +344,7 @@ void hk_stop_sfx(cpu::Ctx& c) {
     const int handle = int(c.arg(1));
     const std::string name = read_guest_wstring(c.arg(2));
     g_mixer.stop_sfx(handle, name);
-    cpu::skip_function(c, 0);
+    c.ret(0);
 }
 
 void hk_set_sfx_pos(cpu::Ctx& c) {
@@ -353,14 +353,14 @@ void hk_set_sfx_pos(cpu::Ctx& c) {
     const std::string name = read_guest_wstring(c.arg(2));
     const audio_mixer::Vec3 pos = read_guest_vec3(c.arg(3));
     g_mixer.set_sfx_position(handle, name, pos);
-    cpu::skip_function(c, 0);
+    c.ret(0);
 }
 
 void hk_is_playing(cpu::Ctx& c) {
     // static bool im::SoundManager::IsSoundPlaying(int handle, const wstring& name)
     const int handle = int(c.arg(0));
     const std::string name = read_guest_wstring(c.arg(1));
-    cpu::skip_function(c, g_mixer.is_playing(handle, name) ? 1u : 0u);
+    c.ret(g_mixer.is_playing(handle, name) ? 1u : 0u);
 }
 
 void hk_get_sfx_length(cpu::Ctx& c) {
@@ -382,25 +382,25 @@ void hk_get_sfx_length(cpu::Ctx& c) {
         }
         g_duration_cache[name] = ms;
     }
-    cpu::skip_function(c, ms);
+    c.ret(ms);
 }
 
 void hk_stop_all_one_shots(cpu::Ctx& c) {
     // static void im::SoundManager::stopAllOneShotSounds()
     g_mixer.stop_all_one_shots();
-    cpu::skip_function(c, 0);
+    c.ret(0);
 }
 
 void hk_preload_music(cpu::Ctx& c) {
     ensure_initialized();
-    cpu::skip_function(c, 0);
+    c.ret(0);
 }
 
 void hk_prompt_music_cue(cpu::Ctx& c) {
     // void im::SoundManager::promptMusicCue(const wstring& name)
     const std::string name = read_guest_wstring(c.arg(1));
     start_music_event(name);
-    cpu::skip_function(c, 0);
+    c.ret(0);
 }
 
 void hk_play_music(cpu::Ctx& c) {
@@ -408,7 +408,7 @@ void hk_play_music(cpu::Ctx& c) {
         const std::string cue = g_queued_music_event;
         start_music_event(cue);
     }
-    cpu::skip_function(c, 0);
+    c.ret(0);
 }
 
 void hk_stop_music(cpu::Ctx& c) {
@@ -416,17 +416,17 @@ void hk_stop_music(cpu::Ctx& c) {
     g_current_music_event.clear();
     g_current_music_clip.reset();
     g_mixer.stop_music();
-    cpu::skip_function(c, 0);
+    c.ret(0);
 }
 
 void hk_pause_music(cpu::Ctx& c) {
     g_mixer.set_music_paused(true);
-    cpu::skip_function(c, 0);
+    c.ret(0);
 }
 
 void hk_resume_music(cpu::Ctx& c) {
     g_mixer.set_music_paused(false);
-    cpu::skip_function(c, 0);
+    c.ret(0);
 }
 
 void hk_get_cat_volume(cpu::Ctx& c) {
@@ -435,9 +435,7 @@ void hk_get_cat_volume(cpu::Ctx& c) {
     float vol = 0.0f;
     if (h == kCatSfxHashA || h == kCatSfxHashB) vol = g_mixer.sfx_volume();
     else if (h == kCatMusicHash) vol = g_mixer.music_volume();
-    u32 bits = 0;
-    std::memcpy(&bits, &vol, 4);
-    cpu::skip_function(c, bits);
+    c.retf(vol);
 }
 
 void hk_set_cat_volume(cpu::Ctx& c) {
@@ -461,19 +459,19 @@ void hk_set_cat_volume(cpu::Ctx& c) {
             start_music_event(cue);
         }
     }
-    cpu::skip_function(c, 0);
+    c.ret(0);
 }
 
 void hk_set_cat_paused(cpu::Ctx& c) {
     // void im::SoundManager::setCategoryPaused(const char* cat, bool paused)
     g_mixer.set_sfx_paused(c.arg(2) != 0);
-    cpu::skip_function(c, 0);
+    c.ret(0);
 }
 
 void hk_set_cat_mute(cpu::Ctx& c) {
     // void im::SoundManager::setCategoryMute(const char* cat, bool muted)
     g_mixer.set_music_paused(c.arg(2) != 0);
-    cpu::skip_function(c, 0);
+    c.ret(0);
 }
 
 }  // namespace
@@ -534,7 +532,7 @@ bool install() {
         {"_ZN2im12SoundManager15setCategoryMuteEPKca", "SoundManager::setCategoryMute", hk_set_cat_mute},
     };
 
-    // Resolve all symbols before installing any hooks so partial failure leaves legacy audio untouched.
+    // Resolve and validate all symbols before patching any guest code so failure leaves legacy audio untouched.
     u32 addrs[sizeof(kHooks) / sizeof(kHooks[0])]{};
     for (std::size_t i = 0; i < sizeof(kHooks) / sizeof(kHooks[0]); ++i) {
         addrs[i] = elf::find(kHooks[i].sym);
@@ -542,15 +540,19 @@ bool install() {
             LOGW("native audio: missing symbol %s", kHooks[i].sym);
             return false;
         }
+        if ((addrs[i] & 1u) != 0) {
+            LOGW("native audio: unsupported Thumb entry for %s", kHooks[i].label);
+            return false;
+        }
     }
     for (std::size_t i = 0; i < sizeof(kHooks) / sizeof(kHooks[0]); ++i) {
-        if (!cpu::hook_entry(addrs[i], kHooks[i].label, kHooks[i].fn)) {
-            LOGW("native audio: failed to hook %s", kHooks[i].label);
+        if (!cpu::replace_function(addrs[i], kHooks[i].label, kHooks[i].fn)) {
+            LOGW("native audio: failed to replace %s", kHooks[i].label);
             return false;
         }
     }
     g_active = true;
-    LOGI("native audio: hooked %u im::SoundManager entry points (bypassing EAAudioCore)",
+    LOGI("native audio: replaced %u im::SoundManager entry points (bypassing EAAudioCore)",
          unsigned(sizeof(kHooks) / sizeof(kHooks[0])));
     return true;
 }

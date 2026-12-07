@@ -48,13 +48,13 @@ from public, asset-free tests.
 
 ## Building from source
 
-`external/dynarmic` is a clone of https://github.com/azahar-emu/dynarmic with its submodules
+`external/dynarmic` is a clone of https://github.com/dafioram/dynarmic with its submodules
 `fmt mcl robin-map xbyak zycore zydis` checked out (both platforms).
 
 ### Windows (MSYS2 MINGW64)
 
 ```
-pacman -S mingw-w64-x86_64-{gcc,cmake,ninja,SDL2,boost,zlib}
+pacman -S mingw-w64-x86_64-{gcc,cmake,ninja,SDL2,zlib}
 git submodule update --init --recursive
 cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
 ninja -C build
@@ -70,7 +70,7 @@ checkout; see [RELEASING.md](RELEASING.md).
 ### Linux (x86-64)
 
 ```
-sudo apt install build-essential cmake ninja-build libsdl2-dev libboost-dev zlib1g-dev libgl-dev
+sudo apt install build-essential cmake ninja-build libsdl2-dev zlib1g-dev libgl-dev
 git submodule update --init --recursive
 cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
 ninja -C build

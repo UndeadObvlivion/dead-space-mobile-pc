@@ -32,7 +32,7 @@ jobs:
       - name: Private-data policy before building
         run: python3 tools/check_assets.py --tracked
       - name: Install macOS build dependencies
-        run: brew install cmake ninja sdl2 boost
+        run: brew install cmake ninja sdl2
       - name: Confirm native Apple Silicon environment
         run: |
           set -euo pipefail

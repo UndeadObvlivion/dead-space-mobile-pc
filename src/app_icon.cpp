@@ -82,7 +82,7 @@ Img cut(const Img& s, float cx, float cy, float cw, float ch, int W, int H) {
 
 const int kBig = 512;
 
-// Isaac's head and shoulders with the title across the middle.
+// The wallpaper's figure, head and shoulders, with the title across the middle.
 bool compose(const std::string& assets, Img& icon) {
     const fs::path dir = path_of(assets) / "published" / "texturepacks_ui";
     Img wall, logo;

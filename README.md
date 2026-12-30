@@ -1,6 +1,6 @@
 # Dead Space Mobile: PC Port
 
-![Isaac firing at a necromorph in the PC port](docs/images/fight.jpg)
+![Vandal firing at a necromorph in the PC port](docs/images/fight.jpg)
 
 [![Latest release](https://img.shields.io/github/v/release/UndeadObvlivion/dead-space-mobile-pc?label=latest%20release)](https://github.com/UndeadObvlivion/dead-space-mobile-pc/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/UndeadObvlivion/dead-space-mobile-pc/total)](https://github.com/UndeadObvlivion/dead-space-mobile-pc/releases)
@@ -46,19 +46,19 @@ The full history, version by version, is in the [changelog](CHANGELOG.md), which
 - **Skippable cutscenes**, and loading screens that continue with any key.
 - **Better kinesis:** it holds objects steadily, puts them down gently or launches them, and can have a key of its own.
 - **A smoother Ripper**, whose blade moves and turns without jerks.
-- **Isaac's double** in the hallucinations copies you like a mirror. In the original it moves opposite to you in every
+- **Vandal's double** in the hallucinations copies you like a mirror. In the original it moves opposite to you in every
   direction. This is our own change; the scenes still trigger and end as before in the two levels checked.
 - **A [console](#console)** with cheats: god mode, infinite ammo, all weapons, enemies, levels, credits and more.
 
 **Keyboard, mouse and controllers**
 
-- **Real mouse look**, with sensitivity, optional smoothing, and Free Look to swing the camera around Isaac.
+- **Real mouse look**, with sensitivity, optional smoothing, and Free Look to swing the camera around Vandal.
 - **Every action can be rebound**, on the keyboard and on the controller.
 - **Xbox, PlayStation, Switch and Steam controllers.** You can switch between controller and keyboard at any time.
 - **Hints that match what you're using**, with pictures of your controller's buttons and tutorials rewritten for PC.
 - **Every menu works with mouse, keyboard and controller:** also the store, the bench and the power node locks.
 - **Enemy grabs** are fought off with a key or button instead of swipes, with a prompt that says which.
-- **The light bar** of a DualSense or DualShock 4 shows Isaac's health.
+- **The light bar** of a DualSense or DualShock 4 shows Vandal's health.
 
 **Picture**
 
@@ -173,7 +173,7 @@ These are the defaults. Change them in **Options > Controls** and **Options > Co
 - **In menus,** use the mouse, or W A S D / arrow keys and Enter, or the D-pad and A.
 - **Skip most cutscenes** with Space, Enter or a click.
 - **Hold Left Alt** to free the mouse cursor while playing.
-- **On a DualSense or DualShock 4,** the light bar shows Isaac's health.
+- **On a DualSense or DualShock 4,** the light bar shows Vandal's health.
 - The on-screen hints show keys or controller buttons, depending on what you last used (English only). The pictures
   follow your controller: Xbox, PlayStation, Switch or Steam.
 - **Steam Controller:** the 2015 one works without Steam. If Steam is running, it can send its own key presses as
@@ -217,7 +217,7 @@ Defaults are in bold. Options that need Native are greyed out while Legacy is on
 What each effect does, and how, is in [docs/RENDERING.md](docs/RENDERING.md).
 
 The Controls page also has Mouse Sensitivity (10-300%), Mouse Smoothing and Free Look, which lets you swing the
-camera around Isaac while standing still. The Controller page has its own Stick Sensitivity.
+camera around Vandal while standing still. The Controller page has its own Stick Sensitivity.
 
 ## Texture packs
 
@@ -244,7 +244,7 @@ Press <kbd>~</kbd> (the key under Esc) to open it, and type `/` to see the comma
 | `/level_03_water_01` | go to a level; type `/level_` to see them all |
 | `/credits_5000`, `/nodes_3` | give credits or power nodes (a minus takes them away) |
 | `/restore` | full health, stasis and air |
-| `/kill` | kill Isaac |
+| `/kill` | kill Vandal |
 | `/help`, `/clear` | list the commands, clear the console |
 
 > [!WARNING]

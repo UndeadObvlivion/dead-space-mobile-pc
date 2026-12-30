@@ -121,7 +121,7 @@ the game names the missing folders at the start (`apk::missing_data`) where it u
 
 ## How the E key picks
 
-A box in front of Isaac (1.8 m deep, 1.4 m wide, floor to above head height) points where the
+A box in front of Vandal (1.8 m deep, 1.4 m wide, floor to above head height) points where the
 camera looks. Every usable object has a zone: its 3D bounding box, padded to at least 0.5 m; objects
 without a physical body (control panels, stores, power node locks, O2 stations) get a zone built
 around the spot where the game shows their tap icon. E uses the one object whose zone overlaps the

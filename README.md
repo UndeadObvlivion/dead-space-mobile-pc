@@ -214,11 +214,19 @@ side with SDL2 and desktop OpenGL.
 - **dafioram**, whose [fork](https://github.com/dafioram/dead-space-mobile-pc) helped track down several bugs
 - Everyone who reported a problem or sent a save
 
+## License
+
+Copyright (C) 2026 UndeadObvlivion. The port's own code is free software under the
+[GNU General Public License, version 3](LICENSE): you may use, change and share it, and if you share a changed
+version, its code has to be open under the same license. It comes without any warranty.
+
+The license does not cover the game: its code, art, sound and name belong to Electronic Arts, and so does the game
+art in the screenshots. The libraries the port uses, such as `external/dynarmic`, are under their own licenses.
+
 ## Legal
 
 This is a fan project for people who own the game. It is not affiliated with or endorsed by Electronic Arts.
 Dead Space is a trademark of Electronic Arts Inc.
 
 The repository and the installer contain none of the game's code or data; those are read from your own APK on
-your own PC. The screenshots on this page show the game running in the port. `external/dynarmic` is under its
-own licence.
+your own PC. The screenshots on this page show the game running in the port.

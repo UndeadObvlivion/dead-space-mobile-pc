@@ -57,6 +57,8 @@ add_executable(deadspace
 target_include_directories(deadspace PRIVATE src)
 target_link_libraries(deadspace PRIVATE dynarmic OpenGL::GL)
 if (WIN32)
+    enable_language(RC)
+    target_sources(deadspace PRIVATE src/deadspace.rc)  # name and version under Properties > Details
     # fully static: the exe runs without any MSYS2 DLLs next to it
     target_link_libraries(deadspace PRIVATE SDL2::SDL2-static z ws2_32 winmm dbghelp winhttp bcrypt shell32)
     target_link_options(deadspace PRIVATE -static)

@@ -12,3 +12,15 @@ g++ -std=c++20 -O2 -municode -mwindows -static -Isrc installer/installer.cpp src
     -o "$OUT" -lz -lcomctl32 -lcomdlg32 -lshell32 -lole32 -luuid -ladvapi32
 strip "$OUT"
 ls -la "$OUT" | awk '{print $5, $9}'
+
+# the same program as a plain zip, for people who can't or don't want to run an installer
+if [ -z "$1" ]; then
+    Z=DeadSpaceMobilePCPort
+    rm -rf "installer/payload/$Z"
+    mkdir -p "installer/payload/$Z"
+    cp installer/payload/deadspace.exe installer/zip-readme.txt "installer/payload/$Z/"
+    mv "installer/payload/$Z/zip-readme.txt" "installer/payload/$Z/README.txt"
+    (cd installer/payload && /c/Windows/System32/tar.exe -a -c -f "../../release/$Z.zip" "$Z")
+    ls -la "release/$Z.zip" | awk '{print $5, $9}'
+fi
+(cd "$(dirname "$OUT")" && sha256sum *.exe *.zip 2>/dev/null) || true

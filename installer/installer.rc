@@ -10,11 +10,14 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
+            VALUE "CompanyName", "UndeadObvlivion (fan project)"
             VALUE "FileDescription", "Dead Space Mobile PC Port - Setup"
             VALUE "ProductName", "Dead Space Mobile PC Port"
             VALUE "FileVersion", PORT_VERSION
             VALUE "ProductVersion", PORT_VERSION
-            VALUE "Comments", "Fan project. Contains no game data: the user supplies their own APK."
+            VALUE "OriginalFilename", "DeadSpaceMobilePCPort-Setup.exe"
+            VALUE "LegalCopyright", "Unofficial fan project, not affiliated with Electronic Arts"
+            VALUE "Comments", "Contains no game data: the user supplies their own APK. https://github.com/UndeadObvlivion/dead-space-mobile-pc"
         END
     END
     BLOCK "VarFileInfo"

@@ -52,8 +52,9 @@ supported too, but data from the Play Store version can crash at the start
 <details>
 <summary><b>Without the installer</b></summary>
 
-`deadspace.exe` is a single program with nothing else to install. Put it in a folder of its own, with your APK
-next to it (it is imported at the first start), or run:
+Download `DeadSpaceMobilePCPort.zip` from the [latest release](https://github.com/UndeadObvlivion/dead-space-mobile-pc/releases/latest)
+and unpack it. `deadspace.exe` is a single program with nothing else to install. Put your APK next to it (it is
+imported at the first start), or run:
 
 ```
 deadspace --apk <path to Dead Space APK>

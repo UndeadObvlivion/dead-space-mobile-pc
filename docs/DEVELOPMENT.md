@@ -50,9 +50,10 @@ The author has no Linux machine to test on. There is no installer and no update 
 
 1. Set the version in `src/version.h` (both lines). The game, the installer and the update check all use it.
 2. Build, then make the installer: `bash tools/mkinstaller.sh` writes
-   `release/DeadSpaceMobilePCPort-Setup.exe`.
-3. Publish a GitHub release whose tag is `v` + that version, with the installer attached **under that
-   name**. Installed copies look for exactly this, and check the download against the SHA-256 GitHub
+   `release/DeadSpaceMobilePCPort-Setup.exe`, and `release/DeadSpaceMobilePCPort.zip` with the same program
+   for people who don't want an installer.
+3. Publish a GitHub release whose tag is `v` + that version, with both files attached **under those
+   names**. Installed copies look for exactly that installer, and check the download against the SHA-256 GitHub
    publishes for it.
 
 The installer (`installer/installer.cpp`) is a small Win32 program with the stripped `deadspace.exe`

@@ -3,5 +3,5 @@
 // and the installer's resource file.
 #pragma once
 
-#define PORT_VERSION "1.1.0"
-#define PORT_VERSION_NUMBERS 1, 1, 0, 0
+#define PORT_VERSION "1.1.1"
+#define PORT_VERSION_NUMBERS 1, 1, 1, 0

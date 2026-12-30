@@ -12,6 +12,8 @@ packs, a Quit button, skippable cutscenes and an extended Options menu.
 **No game data is included.** You need your own copy of the Android game as an APK file. This project is
 not affiliated with or endorsed by Electronic Arts; Dead Space is a trademark of Electronic Arts Inc.
 
+**Like the port?** You can [send a tip on Ko-fi](https://ko-fi.com/dillweedle). Tips are optional, and the port is free.
+
 ## Installing (Windows)
 
 1. Download `DeadSpaceMobilePCPort-Setup.exe` from the

@@ -2,6 +2,7 @@
 #include "input.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -229,10 +230,34 @@ std::vector<Cand> gather(const View& v, u32 world, bool report) {
     return out;
 }
 
-const Cand* pick(const std::vector<Cand>& cands, const View& v, bool& kinesis) {
+// The order things in reach are used in: 0 = before anything else, 1 = normal, 2 = only when there is nothing
+// better (using it would do nothing but play a refusing sound).
+int rank_of(const Cand& c) {
+    static u32 fn_max = elf::find("_ZNK18GameObjectPlayable8getO2MaxEv"),
+               fn_room = elf::find("_ZNK9Inventory10canAddItemE4ItemPK18GameObjectPlayable");
+    const u32 player = input::player();
+    if (c.cls == "GameObjectDoor") return mem::r8(c.obj + 0x1ec) || s32(mem::r32(c.obj + 0x170)) > 0 ? 2 : 1;  // locked
+    if (c.cls == "GameObjectPickup" && player && fn_room)
+        return cpu::call(fn_room, {mem::r32(player + 0x530), c.obj + 0x1ec, player}) & 0xff ? 1 : 2;  // no room for it
+    if (c.cls == "GameObjectO2" && player && fn_max) {  // running out of air: the station comes first
+        const u32 have = mem::r32(player + 0x354), max = cpu::call(fn_max, {player});
+        return std::bit_cast<float>(have) < 0.5f * std::bit_cast<float>(max) ? 0 : 1;
+    }
+    return 1;
+}
+
+// Severed limbs lie everywhere: kinesis takes anything else near the crosshair first.
+float limb_handicap(const Cand& c) { return c.cls == "GameObjectLimb" ? 0.012f : 0; }
+
+const Cand* pick(const std::vector<Cand>& cands, const View& v, bool& kinesis, Want want = ANY) {
     kinesis = false;
+    const Cand* first = nullptr;
+    int first_rank = 3;
     for (auto& c : cands)
-        if (c.usable && c.overlap) return &c;
+        if (want != KINESIS && c.usable && c.overlap)
+            if (int r = rank_of(c); r < first_rank) first = &c, first_rank = r;
+    if (first && first_rank < 2) return first;
+    if (want == USE || want == CARRYING) return want == USE ? first : nullptr;
     // kinesis: first what the crosshair is on or near, up and down included. The game has already checked the
     // distance, and that it is in front and in clear view (it shows the kinesis icon then).
     const Cand* best = nullptr;
@@ -243,7 +268,7 @@ const Cand* pick(const std::vector<Cand>& cands, const View& v, bool& kinesis) {
         Vec3 e{m.x - v.eye.x, m.y - v.eye.y, m.z - v.eye.z}, q{m.x - v.p.x, m.y - v.p.y, m.z - v.p.z};
         float el = std::sqrt(dot(e, e));
         if (el < 0.1f || dot(q, v.dir) <= 0) continue;
-        if (float cs = dot(e, v.dir) / el; cs > best_cos) best_cos = cs, best = &c;
+        if (float cs = dot(e, v.dir) / el - limb_handicap(c); cs > best_cos) best_cos = cs, best = &c;
     }
     if (best) {
         kinesis = true;
@@ -256,13 +281,14 @@ const Cand* pick(const std::vector<Cand>& cands, const View& v, bool& kinesis) {
         float len = std::sqrt(m.x * m.x + m.y * m.y + m.z * m.z);
         if (len < 0.1f || len > kKinesisRange || m.z <= 0) continue;
         // horizontal angle only (the camera pitch is not part of the view); vertical within 3 m
-        float hl = std::sqrt(m.x * m.x + m.z * m.z), cs = m.z / hl;
+        float hl = std::sqrt(m.x * m.x + m.z * m.z), cs = m.z / hl - limb_handicap(c);
         if (cs > best_cos && std::fabs(m.y) < 3.0f) {
             best_cos = cs;
             best = &c;
         }
     }
     kinesis = best != nullptr;
+    if (!best) best = first;  // (a locked door or something there is no room for, after all)
     return best;
 }
 
@@ -281,13 +307,13 @@ void report_all(const std::vector<Cand>& cands, const View& v) {
 
 }  // namespace
 
-bool use(u32 player, u32 world, float look_yaw, bool report) {
+bool use(u32 player, u32 world, float look_yaw, bool report, Want want) {
     if (!player || !world) return false;
     View v = view_of(player, look_yaw);
     auto cands = gather(v, world, report);
     if (report) report_all(cands, v);
     bool kin;
-    const Cand* c = pick(cands, v, kin);
+    const Cand* c = pick(cands, v, kin, want);
     if (!c) {
         emit(report, "E: nothing in front of the player");
         return false;

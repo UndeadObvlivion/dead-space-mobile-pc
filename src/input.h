@@ -53,6 +53,7 @@ int binding_code(int i);
 // Assigns a code; an action already using it takes this action's old code (swap).
 void set_binding(int i, int code);
 void reset_bindings();
+void reload_bindings();  // from the settings
 std::string code_name(int code);  // "W", "Left Shift", "Mouse Left"...
 // Every code that can be bound (for building the menu's string table).
 const std::vector<int>& bindable_codes();
@@ -64,6 +65,10 @@ constexpr int kPadCode = 2000, kPadBindBase = 100;
 int pad_binding_count();
 void reset_pad_bindings();
 bool using_pad();  // the controller was the last device used (prompts follow it)
+void set_test_family(int family);  // dev: button pictures of this pad_icons::Family (-1: the controller in use)
+int text_version();  // changes whenever a prompt may have to name another key or button
+std::string code_label(int code);  // code_name, but for a controller button its picture (pad_icons.h), as on the controller in use
+std::string pad_label_of(int button, const char* name);  // a pad_icons button: its picture, or the name if there are none
 // What to press for an action ("interact", "fire", "melee"...): the bound key, or the bound button.
 std::string action_label(const std::string& key, bool pad);
 // Waits for the next key / mouse button press and binds it to action i (Esc cancels).

@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <mutex>
 #include <sstream>
@@ -100,6 +101,9 @@ struct Command {
 const Command kCommands[] = {
     {"/spawn_", "NAME[_COUNT]", "spawn enemies in front of you"},
     {"/give_all", "", "give every weapon"},
+    {"/credits_", "N", "add N credits (negative: take away)"},
+    {"/nodes_", "N", "add N power nodes (negative: take away)"},
+    {"/restore", "", "full health, stasis and air"},
     {"/god", "", "toggle god mode (no damage)"},
     {"/bandana", "", "toggle infinite ammo"},
     {"/level_", "MAP", "load a level, e.g. /level_01_gov_02"},
@@ -173,6 +177,31 @@ void give_all() {
         if (!fn) return print("cannot give weapons: game function not found");
         cpu::call(fn, {player});
         print("all weapons given");
+    });
+}
+
+// The player's wallet: Inventory at player+0x530, power nodes +0x14, credits +0x18
+void add_to_wallet(bool nodes, long n) {
+    input::run_on_game_thread([nodes, n](unsigned player) {
+        u32 inv = mem::r32(player + 0x530);
+        if (inv < 0x10000) return print("the player has no inventory here");
+        const u32 at = inv + (nodes ? 0x14 : 0x18);
+        const long long v = std::clamp<long long>((long long)mem::r32(at) + n, 0, nodes ? 99 : 9999999);
+        mem::w32(at, u32(v));
+        print(std::string(nodes ? "power nodes: " : "credits: ") + std::to_string(v));
+    });
+}
+
+void restore() {
+    input::run_on_game_thread([](unsigned player) {
+        static u32 fn_max = elf::find("_ZNK18GameObjectPlayable12getHealthMaxEv"), fn_health = elf::find("_ZN18GameObjectPlayable9setHealthEfa"),
+                   fn_smax = elf::find("_ZNK18GameObjectPlayable12getStasisMaxEv"), fn_stasis = elf::find("_ZN18GameObjectPlayable9setStasisEf"),
+                   fn_omax = elf::find("_ZNK18GameObjectPlayable8getO2MaxEv");
+        if (!fn_max || !fn_health || !fn_smax || !fn_stasis || !fn_omax) return print("cannot restore: game function not found");
+        cpu::call(fn_health, {player, cpu::call(fn_max, {player}), 0});
+        if (mem::r32(player + 0x308)) cpu::call(fn_stasis, {player, cpu::call(fn_smax, {player})});  // (the stasis module)
+        mem::w32(player + 0x354, cpu::call(fn_omax, {player}));                                      // air left, a float
+        print("health, stasis and air restored");
     });
 }
 
@@ -278,6 +307,20 @@ void run(const std::string& raw) {
     if (line == "/give_all") {
         if (!input::world()) return fail("no level loaded");
         return give_all();
+    }
+    if (line == "/restore") {
+        if (!input::world()) return fail("no level loaded");
+        return restore();
+    }
+    for (const char* what : {"/credits", "/nodes"}) {
+        if (line.rfind(what, 0) != 0) continue;
+        std::string n = line.substr(std::strlen(what));
+        if (!n.empty() && n[0] == '_') n.erase(0, 1);
+        char* end = nullptr;
+        long v = std::strtol(n.c_str(), &end, 10);
+        if (n.empty() || *end) return fail(std::string("how many? e.g. ") + what + (what[1] == 'c' ? "_10000" : "_5"));
+        if (!input::world()) return fail("no level loaded");
+        return add_to_wallet(what[1] == 'n', v);
     }
     if (line == "/spawn" || line.rfind("/spawn_", 0) == 0) {
         std::string name, err;

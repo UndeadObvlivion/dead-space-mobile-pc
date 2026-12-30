@@ -24,3 +24,9 @@ BEGIN
         VALUE "Translation", 0x409, 1200
     END
 END
+
+// the port's own icon, for the exe file (the window and the shortcuts get the game's: app_icon.h)
+1 ICON "deadspace.ico"
+
+// folder names with any letters in them (paths are UTF-8 throughout)
+1 24 "deadspace.manifest"

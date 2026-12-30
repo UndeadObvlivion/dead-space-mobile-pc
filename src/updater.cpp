@@ -8,8 +8,9 @@
 
 namespace updater {
 void start(const Options&) {}
-bool event(const SDL_Event&, float, float) { return false; }
-bool frame(int, int, bool) { return false; }
+std::string prompt() { return {}; }
+void answer(bool) {}
+bool frame() { return false; }
 }  // namespace updater
 
 #else
@@ -29,8 +30,6 @@ bool frame(int, int, bool) { return false; }
 #include <functional>
 #include <vector>
 #include <thread>
-
-#include "hle/gles.h"
 
 namespace fs = std::filesystem;
 
@@ -55,13 +54,6 @@ struct Release {
 std::string g_error;  // written before g_state becomes FAILED
 fs::path g_setup;     // written before g_state becomes READY
 Options g_opt;
-
-bool g_shown = false, g_was_in_game = false;
-struct Button {
-    float x = 0, y = 0, w = 0, h = 0;
-    bool hit(float px, float py) const { return w > 0 && px >= x && px < x + w && py >= y && py < y + h; }
-} g_yes, g_no;
-int g_focus = 0;  // 0 = yes, 1 = no
 
 std::wstring wide(const std::string& s) {
     int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
@@ -297,6 +289,16 @@ bool launch_setup() {
     return true;
 }
 
+}  // namespace
+
+void start(const Options& o) {
+    g_opt = o;
+    std::error_code ec;
+    fs::remove(temp_folder() / wide(kAsset), ec);  // (the installer of the last update)
+    fs::remove(temp_folder(), ec);
+    std::thread(check).detach();
+}
+
 void answer(bool yes) {
     const int s = g_state;
     if (s == AVAILABLE && yes) {
@@ -310,108 +312,20 @@ void answer(bool yes) {
     }
 }
 
-}  // namespace
-
-void start(const Options& o) {
-    g_opt = o;
-    std::error_code ec;
-    fs::remove(temp_folder() / wide(kAsset), ec);  // (the installer of the last update)
-    fs::remove(temp_folder(), ec);
-    std::thread(check).detach();
-}
-
-bool event(const SDL_Event& e, float gx, float gy) {
-    if (!g_shown) return false;
-    const bool one_button = g_state != AVAILABLE;
-    switch (e.type) {
-    case SDL_KEYDOWN:
-        if (e.key.repeat) return true;
-        switch (e.key.keysym.sym) {
-        case SDLK_LEFT: case SDLK_a: g_focus = 0; break;
-        case SDLK_RIGHT: case SDLK_d: g_focus = 1; break;
-        case SDLK_TAB: g_focus ^= 1; break;
-        case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE: answer(!one_button && g_focus == 0); break;
-        case SDLK_ESCAPE: answer(false); break;
-        default: break;
-        }
-        return true;
-    case SDL_CONTROLLERBUTTONDOWN:
-        switch (e.cbutton.button) {
-        case SDL_CONTROLLER_BUTTON_DPAD_LEFT: g_focus = 0; break;
-        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: g_focus = 1; break;
-        case SDL_CONTROLLER_BUTTON_A: answer(!one_button && g_focus == 0); break;
-        case SDL_CONTROLLER_BUTTON_B: answer(false); break;
-        default: break;
-        }
-        return true;
-    case SDL_MOUSEMOTION:
-        if (g_yes.hit(gx, gy)) g_focus = 0;
-        else if (g_no.hit(gx, gy)) g_focus = 1;
-        return true;
-    case SDL_MOUSEBUTTONDOWN:
-        if (e.button.button != SDL_BUTTON_LEFT) return true;
-        if (g_yes.hit(gx, gy)) answer(true);
-        else if (g_no.hit(gx, gy)) answer(false);
-        return true;
-    case SDL_KEYUP: case SDL_TEXTINPUT: case SDL_CONTROLLERBUTTONUP: case SDL_CONTROLLERAXISMOTION: case SDL_MOUSEBUTTONUP: case SDL_MOUSEWHEEL:
-        return true;
-    default: return false;  // (window events, controllers coming and going, quit)
+std::string prompt() {
+    char t[200];
+    switch (g_state) {
+    case AVAILABLE:
+        return "Version " + g_release.version + " is out (you have " PORT_VERSION ").\r\nUpdate now? The game restarts and\r\nyour saved games are kept.";
+    case DOWNLOADING: case READY:
+        std::snprintf(t, sizeof t, "Downloading version %s\r\n%d%%", g_release.version.c_str(), int(100 * std::min(1.0, double(g_done) / double(std::max(1ull, g_release.size)))));
+        return t;
+    case FAILED: return "The update failed.\r\n" + g_error;
+    default: return {};
     }
 }
 
-bool frame(int w, int h, bool in_game) {
-    g_was_in_game |= in_game;
-    const int s = g_state;
-    if (s == AVAILABLE && g_was_in_game) g_state = DISMISSED;  // too late now: asked again at the next start
-    g_shown = g_state == AVAILABLE || g_state == DOWNLOADING || g_state == READY || g_state == FAILED;
-    if (!g_shown) return false;
-    if (s == READY) return launch_setup();
-
-    // the look of the game's own panels: dark glass, thin light blue frame
-    const unsigned kBack = 0x000000a0u, kPanel = 0x04141ef0u, kLine = 0x5fc8e8ffu, kDim = 0x2c6f88ffu, kText = 0xd8f4ffffu, kHot = 0x1c6c88ffu;
-    const float px = std::max(1.0f, float(h) / 270.0f), ch = 6 * px;
-    const float pw = 60 * ch, ph = 74 * px, x = (float(w) - pw) / 2, y = (float(h) - ph) / 2;
-    hle::overlay_rect(0, 0, float(w), float(h), kBack);
-    hle::overlay_rect(x - px, y - px, pw + 2 * px, ph + 2 * px, kLine);
-    hle::overlay_rect(x, y, pw, ph, 0x000000ffu);
-    hle::overlay_rect(x, y, pw, ph, kPanel);
-    hle::overlay_rect(x, y, pw, 15 * px, kHot);
-    auto centered = [&](float ty, const std::string& t, unsigned c) { hle::overlay_text(x + (pw - float(t.size()) * ch) / 2, ty, px, t.c_str(), c); };
-    auto button = [&](Button& b, float bx, const std::string& t, bool focus) {
-        b = {bx, y + 54 * px, float(t.size() + 4) * ch, 13 * px};
-        hle::overlay_rect(b.x - px, b.y - px, b.w + 2 * px, b.h + 2 * px, focus ? kLine : kDim);
-        hle::overlay_rect(b.x, b.y, b.w, b.h, focus ? kHot : 0x04141effu);
-        hle::overlay_text(b.x + 2 * ch, b.y + 3 * px, px, t.c_str(), kText);
-    };
-    g_yes = g_no = {};
-    if (s == AVAILABLE) {
-        centered(y + 4 * px, "UPDATE AVAILABLE", kText);
-        centered(y + 22 * px, "Version " + g_release.version + " is out. You have " PORT_VERSION ".", kText);
-        centered(y + 33 * px, "Update now? The game restarts by itself,", 0x9fd8e8ffu);
-        centered(y + 42 * px, "and your saved games are kept.", 0x9fd8e8ffu);
-        button(g_yes, x + pw / 2 - 15.5f * ch, "Update now", g_focus == 0);
-        button(g_no, x + pw / 2 + 4.5f * ch, "Not now", g_focus == 1);
-    } else if (s == FAILED) {
-        centered(y + 4 * px, "UPDATE FAILED", kText);
-        // (one line of 56 characters, or two)
-        size_t cut = g_error.size() <= 56 ? g_error.size() : g_error.rfind(' ', 56);
-        centered(y + 21 * px, g_error.substr(0, cut), kText);
-        if (cut < g_error.size()) centered(y + 30 * px, g_error.substr(cut + 1), kText);
-        centered(y + 41 * px, "You can go on playing this version.", 0x9fd8e8ffu);
-        button(g_no, x + pw / 2 - 6 * ch, "Continue", true);
-    } else {
-        const double k = std::min(1.0, double(g_done) / double(std::max(1ull, g_release.size)));
-        char t[80];
-        std::snprintf(t, sizeof t, "%.1f of %.1f MB", double(g_done) / 1e6, double(g_release.size) / 1e6);
-        centered(y + 4 * px, "DOWNLOADING VERSION " + g_release.version, kText);
-        centered(y + 22 * px, t, kText);
-        hle::overlay_rect(x + 4 * ch, y + 36 * px, pw - 8 * ch, 7 * px, kDim);
-        hle::overlay_rect(x + 4 * ch + px, y + 37 * px, pw - 8 * ch - 2 * px, 5 * px, 0x04141effu);
-        hle::overlay_rect(x + 4 * ch + px, y + 37 * px, (pw - 8 * ch - 2 * px) * float(k), 5 * px, kLine);
-        button(g_no, x + pw / 2 - 5 * ch, "Cancel", true);
-    }
-    return false;
-}
+bool frame() { return g_state == READY && launch_setup(); }
 
 }  // namespace updater
 

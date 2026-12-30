@@ -49,6 +49,7 @@ The author has no Linux machine to test on. There is no installer and no update 
 ## Making a release
 
 1. Set the version in `src/version.h` (both lines). The game, the installer and the update check all use it.
+   In `CHANGELOG.md`, rename `Unreleased` to that version and its date (the game's main menu shows the file).
 2. Build, then make the installer: `bash tools/mkinstaller.sh` writes
    `release/DeadSpaceMobilePCPort-Setup.exe`, and `release/DeadSpaceMobilePCPort.zip` with the same program
    for people who don't want an installer.
@@ -76,8 +77,22 @@ answer for a release, with the installer served from the same place.
 - `src/render/native.*`, `src/lights.*`: the native renderer: lighting, shadow maps, post-processing
 - `src/texpack.*`: texture packs
 - `src/input.*`, `src/menu_nav.*`: keyboard, mouse and controller; menu navigation
+- `src/menu_screens.*`: the port's own menus (Changelog, Chapter Select, the update prompt), shown on screens of the
+  game's main menu; `CHANGELOG.md` is the Changelog's text, built in by CMake
+- `src/new_game.*`: Hard and Nightmare from the start, the difficulty of a New Game+, starting a chapter
+- `src/pad_icons.*`: controller buttons as letters of the game's font. `tools/make_pad_icons.py` makes the picture sheet
+- `src/kinesis.*`, `src/ripper.*`: holding objects and steering the blade
+- `src/guard.*`: `--guard-heap`, see *Dev mode*
+- `src/game_fixes.*`: fixes for bugs of the original game, as patches of its code
+- `src/physics_fixes.*`: movement, zero-G jumps and dropped items at high frame rates; gaps in floor meshes
 - `src/interact.*`, `src/objects.*`: what the E key picks; access to the game's objects
+- `src/texture_codec.*`: decoders for the compressed texture formats (ATC, ETC, DXT, PVRTC)
+- `src/app_icon.*`: makes the window's and the shortcuts' icon out of pictures in the player's own game data.
+  `src/deadspace.ico` (drawn by `tools/mkicon.py`) is the port's own one, for the exe files
 - `src/sound.*`: frees up the game's sound effect slots and adds spare voices
+- `src/sound_links.*`: puts back missing links between voice lines, so that dialogue is not cut short
+- `src/safe_file.*`: saves are written to a new file that then replaces the old one, with a `.bak` to fall back on
+- `src/deadspace.manifest`: makes Windows use UTF-8 paths, for folders with accented letters
 - `src/sbin.*`, `src/game_patches.*`: patches the game's menu data (SBIN databases): the extra Options
   pages, keyboard and controller wording, the main menu's Quit button
 - `src/updater.*`, `src/version.h`: update check and version number
@@ -89,9 +104,20 @@ answer for a release, with the installer served from the same place.
 ## The APK
 
 The "fan-fixed" APK re-encoded the textures as ETC2 while the game still labels them ATC, and keeps the
-original ARM library under `assets/guest_libs`; the port decodes its textures as ETC2. An unmodified APK
-(library under `lib/armeabi*`) has real ATC textures: the importer leaves a note (`gamedata/atc_textures`)
-and the game then uses the ATC decoder; `--atc-textures` forces it.
+original ARM library under `assets/guest_libs`. An unmodified APK (library under `lib/armeabi*`) has real ATC
+textures. Players mix APKs and data folders, so the port looks at each texture itself: it reads a sample with
+both decoders and keeps the smoother one. A texture too plain to tell follows the ones before it, and the very
+first ones follow the note the importer leaves for an unmodified APK (`gamedata/atc_textures`).
+`--atc-textures` forces ATC.
+
+The game also takes DXT and PVRTC textures, the formats of other phone GPUs; `src/texture_codec.*` decodes those too.
+
+The "Reanimated" APK has the game as a folder in its own assets (`assets/game/libDeadSpace32.so`, `assets/game/assets/`)
+and larger textures in `assets/texture_hd/`. The importer takes those out as `gamedata/texture_hd/`; `src/texpack.*`
+matches them by a hash of the data the game uploads. Tested only with a stand-in made in that layout.
+
+The Play Store version downloaded its data separately, so its APK has none inside. The installer says so, and
+the game names the missing folders at the start (`apk::missing_data`) where it used to crash.
 
 ## How the E key picks
 
@@ -160,6 +186,14 @@ not take the keyboard focus.
 Dev command `perf 1` logs slow frames with where the renderer's own CPU time went (lamp search, lamp
 facing, shadow-map drawing, still-scene upload). The lamp search is capped at about 2.5 ms per frame and
 skips texture areas with nothing bright in them (a 16 x 16 mask per texture).
+
+`--guard-heap` gives every block of the game's heap pages of its own and makes freed ones unreadable, so that a use
+after free stops the program at once (slow, and good for a few levels). `saveinfo` shows the save slot in use.
+`fakepad VENDOR PRODUCT` plugs in a pretend controller (SDL's button numbers), `usingpad FAMILY` only shows its icons.
+
+The main menu is `LayerMainMenu`, a state machine (+0x4c, `stateTransition`). With `--verbose` the log has every change
+of state. A screen change takes about 1.1 s: a button tapped before that does nothing, so wait about 120 frames.
+Buttons added to a screen have to be added to its animator too (`on_animator_done` in `src/new_game.cpp`).
 
 Lighting survey: `tools/survey.sh LEVEL [COUNT]` stands in front of COUNT doors looking down the corridor
 and prints, per stop, brightness / clipped / near-black share with the added lighting off and on and the

@@ -6,5 +6,8 @@ Dead Space Mobile PC Port, without the installer
 
 To update by hand, replace deadspace.exe with the new one. Your saves are in the "userdata" folder.
 
+The port is free software under the GNU General Public License, version 3 (LICENSE.txt). Its source code is at the
+address below.
+
 No game data is included. This is an unofficial fan project, not affiliated with Electronic Arts.
 https://github.com/UndeadObvlivion/dead-space-mobile-pc

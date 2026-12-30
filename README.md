@@ -11,12 +11,12 @@ Windows. No Android emulator needed.
 - **Mouse and keyboard, or a controller**, all rebindable, with menus that work on both
 - **A new renderer** with real-time lights, shadows, ambient occlusion and bloom, or the original look
 - **Any resolution**, anti-aliasing, and frame rates above the original's cap
-- **Texture packs**, skippable cutscenes, a Quit button and a much bigger Options menu
+- **Texture packs**, skippable cutscenes, Chapter Select and a much bigger Options menu
 - **Updates itself** when a new version comes out, and keeps your saves
 
 **[Download the latest version](https://github.com/UndeadObvlivion/dead-space-mobile-pc/releases/latest)** ·
-[Installing](#installing) · [Controls](#controls) · [Graphics options](#graphics-options) ·
-[Known problems](#known-problems) · [For developers](#for-developers)
+[What the port adds](#what-the-port-adds) · [Installing](#installing) · [Controls](#controls) ·
+[Graphics options](#graphics-options) · [Known problems](#known-problems) · [For developers](#for-developers)
 
 > [!IMPORTANT]
 > **No game data is included.** You need your own copy of the Android game as an APK file.
@@ -32,6 +32,61 @@ Windows. No Android emulator needed.
 The game starts with the **Legacy** renderer. For the new one, set **Options > Graphics > Renderer** to
 **Native**, or press F8 while playing to compare the two. The picture on the right uses high settings.
 
+## What the port adds
+
+The full history, version by version, is in the [changelog](CHANGELOG.md), which you can also read from the main menu.
+
+**Playing**
+
+- **Chapter Select** (on the Select Profile screen) replays any chapter you have reached, with the gear of that save
+  slot. Your story save stays as it is.
+- **Hard and Nightmare** can be chosen from the start. Nightmare is a mode the original game had hidden: like Hard,
+  but health never refills by itself.
+- **New Game+** asks for the difficulty.
+- **Skippable cutscenes**, and loading screens that continue with any key.
+- **Better kinesis:** it holds objects steadily, puts them down gently or launches them, and can have a key of its own.
+- **A smoother Ripper**, whose blade moves and turns without jerks.
+- **Isaac's double** in the hallucinations copies you like a mirror. In the original it moves opposite to you in every
+  direction. This is our own change; the scenes still trigger and end as before in the two levels checked.
+- **A [console](#console)** with cheats: god mode, infinite ammo, all weapons, enemies, levels, credits and more.
+
+**Keyboard, mouse and controllers**
+
+- **Real mouse look**, with sensitivity, optional smoothing, and Free Look to swing the camera around Isaac.
+- **Every action can be rebound**, on the keyboard and on the controller.
+- **Xbox, PlayStation, Switch and Steam controllers.** You can switch between controller and keyboard at any time.
+- **Hints that match what you're using**, with pictures of your controller's buttons and tutorials rewritten for PC.
+- **Every menu works with mouse, keyboard and controller:** also the store, the bench and the power node locks.
+- **Enemy grabs** are fought off with a key or button instead of swipes, with a prompt that says which.
+- **The light bar** of a DualSense or DualShock 4 shows Isaac's health.
+
+**Picture**
+
+- **The Native renderer:** dynamic lights with real shadows, contact shadows, ambient occlusion, bloom, sharpening,
+  specular highlights, light contrast and a vignette, each with its own setting.
+- **Any resolution**, ultrawide included, with up to 8x anti-aliasing and 16x texture filtering.
+- **Frame rates** from 30 FPS to unlimited, V-Sync and an FPS counter.
+- **Borderless fullscreen or a window**, and screenshots with F12.
+- **[Texture packs](#texture-packs)**, with a tool to make your own, and the HD textures of the "Reanimated" version.
+
+**Menus and extras**
+
+- **Three new pages in Options** (Graphics, Controls and Controller), and a volume slider for the voices.
+- **A Help page for PC**, a Changelog and a Quit button on the main menu, all in the game's own style.
+- **Automatic updates**, with a backup of your saves first.
+- **Safer saves:** a crash or a power cut while saving can't destroy one.
+- **An installer** that imports your APK, or a zip if you'd rather not install anything.
+- **The game's icon** on the window, the taskbar and the shortcuts, made from your own game files.
+
+**Fixed bugs of the original game and the fan-fixed APK**
+
+- Stretched limbs on enemies, items falling through the floor, and only four items of a pile being collectable
+- Rooms vanishing at the edges of wide screens, and the store's floor flashing red
+- Movement, lifts, grabs and zero-G jumps that went wrong at high frame rates
+- Weapon sounds going silent, dialogue cut short in chapters 1, 8 and 11, and a false "Health low" when loading
+- The camera and walking off ledges in zero-G
+- Several crashes and hangs, such as one when a Pregnant or an Exploder stopped at the wrong distance
+
 ## Installing
 
 1. Download `DeadSpaceMobilePCPort-Setup.exe` from the
@@ -46,7 +101,7 @@ The game starts with the **Legacy** renderer. For the new one, set **Options > G
 it. The full source is here if you would rather [build it yourself](docs/DEVELOPMENT.md#building).
 
 **Which APK?** The "fan-fixed" one is the one the port is tested with. The original, unmodified APK is
-supported too, but data from the Play Store version can crash at the start
+supported too, but data from the Play Store version hasn't been tested
 ([#2](https://github.com/UndeadObvlivion/dead-space-mobile-pc/issues/2)).
 
 <details>
@@ -64,8 +119,8 @@ deadspace --apk <path to Dead Space APK>
 
 ### Updating
 
-From version 1.1.0 on, the game checks for a new release when it starts and asks if you want it. Choose
-**Update now** and it downloads the update, backs up your saves, installs it and starts again. Your saves,
+From version 1.1.0 on, the game checks for a new release when it starts and asks if you want it. Say
+yes and it downloads the update, backs up your saves, installs it and starts again. Your saves,
 settings and texture packs are kept. You can turn the check off in **Options > Graphics > Check for Updates**.
 
 **From 1.0.0**, or if your antivirus blocks an update: run the new installer, choose the folder the game is in
@@ -80,7 +135,7 @@ Everything is inside the install folder:
 | `userdata/` | your saves, and the port's settings in `port_settings.ini` |
 | `userdata_backup/` | copies of your saves from before each update |
 | `mods/textures/` | texture packs |
-| `gamedata/` | the game files from your APK |
+| `gamedata/` | the game files from your APK, and the icon made from them |
 | `deadspace.log` | what happened in the last run; attach it when you report a bug |
 
 To uninstall, use **Settings > Apps > Installed apps**, or `uninstall.exe` in the install folder. It asks before
@@ -100,7 +155,8 @@ These are the defaults. Change them in **Options > Controls** and **Options > Co
 | Alt fire | X or middle mouse | RB (while aiming) |
 | Melee | V, Mouse 4, or left mouse when not aiming | RT when not aiming |
 | Stomp | C | RB when not aiming |
-| Interact / kinesis | E | A |
+| Interact | E | A |
+| Kinesis | E (can have a key of its own) | A |
 | Reload | R | X |
 | Stasis | F | Y |
 | Quick turn | Q | B |
@@ -112,19 +168,22 @@ These are the defaults. Change them in **Options > Controls** and **Options > Co
 
 **Good to know**
 
-- **Kinesis:** put the crosshair on an object and press Interact. Fire launches it.
+- **Kinesis:** put the crosshair on an object and press Interact. Fire launches it; Interact again puts it down.
 - **When something grabs you,** press Melee, Interact or Fire as the prompt asks.
 - **In menus,** use the mouse, or W A S D / arrow keys and Enter, or the D-pad and A.
 - **Skip most cutscenes** with Space, Enter or a click.
 - **Hold Left Alt** to free the mouse cursor while playing.
 - **On a DualSense or DualShock 4,** the light bar shows Isaac's health.
-- The on-screen hints name keys or controller buttons, depending on what you last used (English only).
+- The on-screen hints show keys or controller buttons, depending on what you last used (English only). The pictures
+  follow your controller: Xbox, PlayStation, Switch or Steam.
+- **Steam Controller:** the 2015 one works without Steam. If Steam is running, it can send its own key presses as
+  well; add the game to Steam or close Steam if buttons do two things. The 2026 one needs Steam Input.
 
 **Other keys**
 
 | Key | What it does |
 |---|---|
-| F11 or Alt+Enter | fullscreen on / off |
+| F11 or Alt+Enter | switch between borderless fullscreen (the default) and a window |
 | F12 | screenshot, saved in `shots/` |
 | F8 | switch between the Legacy and Native renderer |
 | <kbd>~</kbd> (the key under Esc) | opens the [console](#console) |
@@ -133,8 +192,9 @@ These are the defaults. Change them in **Options > Controls** and **Options > Co
 
 <img src="docs/images/options.jpg" alt="The Graphics page of the Options menu" width="560">
 
-Options has six pages. General, Game and Camera are the game's own. Graphics, Controls and Controller belong to
-the port, and scroll with the mouse wheel. Turn the page with the arrows at the top.
+Options has six pages. General (where the port adds the volume of the voices), Game and Camera are the game's own.
+Graphics, Controls and Controller belong to the port, and scroll with the mouse wheel. Turn the page with the arrows
+at the top, Page Up / Page Down or LB / RB. Esc or Back undoes your changes.
 
 | Option | Choices | Needs Native |
 |---|---|:---:|
@@ -148,12 +208,11 @@ the port, and scroll with the mouse wheel. Turn the page with the arrows at the 
 | Texture Packs (after a restart) | No, **Yes** | |
 | Vignette | No, **Yes** | yes |
 | V-Sync | No, **Yes** | |
-| Frame Rate Limit | **60**, 120, 144, 240, Unlimited | |
+| Frame Rate Limit | 30, **60**, 72, 90, 120, 144, 240, Unlimited | |
 | Show FPS | **No**, Yes | |
 | Check for Updates | No, **Yes** | |
 
-Defaults are in bold. **If an option does nothing, check that Renderer is set to Native.** The game was made for
-lower frame rates, and going above 60 has had little testing.
+Defaults are in bold. Options that need Native are greyed out while Legacy is on.
 
 What each effect does, and how, is in [docs/RENDERING.md](docs/RENDERING.md).
 
@@ -163,6 +222,10 @@ camera around Isaac while standing still. The Controller page has its own Stick 
 ## Texture packs
 
 Put a pack in a folder of its own inside `mods/textures/` and restart the game.
+
+**HD textures of the "Reanimated" Android version:** import its APK, or put its `.ktx` files in a pack folder. They only
+match game data with the original textures, not the "fan-fixed" APK's. This is new and has not been tested with the
+real pack yet.
 
 **Making one:** run `deadspace --dump-textures-png` and play for a bit. Every texture the game loads is saved to
 `mods/textures/_dump/`. Edit the ones you want and put them in your pack's folder under the same file names.
@@ -179,6 +242,8 @@ Press <kbd>~</kbd> (the key under Esc) to open it, and type `/` to see the comma
 | `/give_all` | every weapon |
 | `/spawn_slasher_4` | put enemies in front of you: `slasher`, `lurker`, `brute`, `exploder`, `pregnant`, `swarm` or `boss`, up to 20 |
 | `/level_03_water_01` | go to a level; type `/level_` to see them all |
+| `/credits_5000`, `/nodes_3` | give credits or power nodes (a minus takes them away) |
+| `/restore` | full health, stasis and air |
 | `/kill` | kill Isaac |
 | `/help`, `/clear` | list the commands, clear the console |
 
@@ -187,9 +252,9 @@ Press <kbd>~</kbd> (the key under Esc) to open it, and type `/` to see the comma
 
 ## Known problems
 
-- Data from the original Play Store version can crash at the start
+- Data from the original Play Store version hasn't been tested. If files are missing, the game says which
   ([#2](https://github.com/UndeadObvlivion/dead-space-mobile-pc/issues/2)).
-- Some enemies can show stretched models, subtitles can run late, and voice lines can cut each other off
+- Subtitles can run late, and a lift used from outside it can leave you stuck
   ([#11](https://github.com/UndeadObvlivion/dead-space-mobile-pc/issues/11)).
 - Some antivirus programs flag the installer
   ([#17](https://github.com/UndeadObvlivion/dead-space-mobile-pc/issues/17)).
@@ -212,6 +277,7 @@ side with SDL2 and desktop OpenGL.
 
 - **jfgomez21**, for detailed bug reports and pull requests
 - **dafioram**, whose [fork](https://github.com/dafioram/dead-space-mobile-pc) helped track down several bugs
+- **[Kenney](https://kenney.nl/assets/input-prompts)**, for the controller button pictures (CC0)
 - Everyone who reported a problem or sent a save
 
 ## License

@@ -22,6 +22,7 @@
 
 #include "hle/hle.h"
 #include "hle/timing.h"
+#include "safe_file.h"
 
 namespace hle {
 
@@ -135,6 +136,14 @@ int host_open_flags(u32 g) {
 #endif
     return f;
 }
+
+// Files the game writes anew (its saves) go through safe_file: fd -> the file it will become.
+struct NewFile {
+    std::string path;
+    bool failed = false;
+};
+std::mutex g_new_lock;
+std::map<int, NewFile> g_new_files;
 
 // ---------------------------------------------------------------- misc state
 std::mutex g_env_lock;
@@ -393,12 +402,34 @@ void register_libc() {
     // ---------------------------------------------------------- file descriptors
     reg("open", [](Ctx& c) {
         std::string p = host_path(c.argstr(0));
-        int fd = ::open(p.c_str(), host_open_flags(c.arg(1)), 0644);
+        const bool anew = (c.arg(1) & 3) && (c.arg(1) & 0x200) && !(c.arg(1) & 0x480);  // O_TRUNC, not O_EXCL / O_APPEND
+        int fd = -1;
+        if (anew) {
+            std::lock_guard lk(g_new_lock);
+            bool busy = false;
+            for (auto& [f, n] : g_new_files) busy |= n.path == p;
+            std::error_code ec;
+            if (!busy && ((c.arg(1) & 0x40) || fs::exists(p, ec)))
+                fd = ::open(safe_file::temp_name(p).c_str(), host_open_flags(c.arg(1) | 0x40), 0644);
+            if (fd >= 0) g_new_files[fd] = {p};
+        }
+        if (fd < 0) fd = ::open(p.c_str(), host_open_flags(c.arg(1)), 0644);
         LOGD("open(%s) -> %d", c.argstr(0), fd);
         if (fd < 0) set_errno(host_errno_to_guest(errno));
         c.ret(u32(fd));
     });
-    reg("close", [](Ctx& c) { c.ret(u32(::close(int(c.arg(0))))); });
+    reg("close", [](Ctx& c) {
+        const int fd = int(c.arg(0));
+        std::lock_guard lk(g_new_lock);  // (held until the file is in place: the game may open it at once)
+        const int r = ::close(fd);
+        if (auto it = g_new_files.find(fd); it != g_new_files.end()) {
+            const NewFile n = it->second;
+            g_new_files.erase(it);
+            if (n.failed || r != 0) safe_file::discard(n.path);
+            else safe_file::commit(n.path);
+        }
+        c.ret(u32(r));
+    });
     reg("read", [](Ctx& c) {
         int r = ::read(int(c.arg(0)), mem::host(c.arg(1)), c.arg(2));
         if (r < 0) set_errno(host_errno_to_guest(errno));
@@ -411,6 +442,10 @@ void register_libc() {
             return c.ret(c.arg(2));
         }
         int r = ::write(fd, mem::host(c.arg(1)), c.arg(2));
+        if (r != int(c.arg(2))) {
+            std::lock_guard lk(g_new_lock);
+            if (auto it = g_new_files.find(fd); it != g_new_files.end()) it->second.failed = true;
+        }
         if (r < 0) set_errno(host_errno_to_guest(errno));
         c.ret(u32(r));
     });
@@ -472,6 +507,7 @@ void register_libc() {
     });
     reg("unlink", [](Ctx& c) {
         std::error_code ec;
+        safe_file::remove_backup(host_path(c.argstr(0)));
         c.ret(fs::remove(host_path(c.argstr(0)), ec) ? 0 : 0xFFFFFFFF);
     });
     reg("rename", [](Ctx& c) {

@@ -12,6 +12,13 @@
 #include "input.h"
 
 #include "devmode.h"
+#include "game_fixes.h"
+#include "game_patches.h"
+#include "menu_nav.h"
+#include "menu_screens.h"
+#include "pad_icons.h"
+#include "physics_fixes.h"
+#include "ripper.h"
 #include "interact.h"
 #include "debugview.h"
 #include "render/native.h"
@@ -31,6 +38,7 @@
 #include "guest_util.h"
 #include "hle/timing.h"
 #include "jni/jni.h"
+#include "lights.h"
 #include "log.h"
 #include "memory.h"
 #include "settings.h"
@@ -40,6 +48,8 @@ namespace input {
 namespace {
 
 enum EventKind { EV_MOVE, EV_LOOK, EV_ACTION, EV_INTERACT, EV_HUD, EV_WEAPON };
+// The events of the Interact and Kinesis keys (EV_INTERACT, a): 0 = one key does both, 1 = F9's report.
+constexpr int kUseOnly = 2, kKinesisOnly = 3;
 struct Event {
     EventKind kind;
     int a = 0;            // action id / weapon index
@@ -121,7 +131,7 @@ bool g_mouse_btn[8] = {};
 
 // Rebindable actions, in menu order
 enum Bind {
-    B_FORWARD, B_BACK, B_LEFT, B_RIGHT, B_RUN, B_AIM, B_FIRE, B_INTERACT, B_RELOAD, B_STASIS,
+    B_FORWARD, B_BACK, B_LEFT, B_RIGHT, B_RUN, B_AIM, B_FIRE, B_INTERACT, B_KINESIS, B_RELOAD, B_STASIS,
     B_QUICK_TURN, B_MELEE, B_STOMP, B_ALT_FIRE, B_JUMP, B_RIG, B_LOCATOR, B_COUNT
 };
 const Binding kBindings[B_COUNT] = {
@@ -132,7 +142,8 @@ const Binding kBindings[B_COUNT] = {
     {"run", "Run", SDL_SCANCODE_LSHIFT},
     {"aim", "Aim", kMouseCode + SDL_BUTTON_RIGHT},
     {"fire", "Fire / Melee", kMouseCode + SDL_BUTTON_LEFT},
-    {"interact", "Interact / Kinesis", SDL_SCANCODE_E},
+    {"interact", "Interact", SDL_SCANCODE_E},
+    {"kinesis", "Kinesis", SDL_SCANCODE_E},  // (one key for both, unless the player gives it its own)
     {"reload", "Reload", SDL_SCANCODE_R},
     {"stasis", "Stasis", SDL_SCANCODE_F},
     {"quick_turn", "Quick Turn", SDL_SCANCODE_Q},
@@ -163,7 +174,7 @@ int code_from_name(const std::string& n) {
     return sc == SDL_SCANCODE_UNKNOWN ? 0 : int(sc);
 }
 // ---- controller bindings (defaults follow the Dead Space remake's layout)
-enum PadBind { P_RUN, P_RUN_TOGGLE, P_AIM, P_FIRE, P_INTERACT, P_RELOAD, P_STASIS, P_QUICK_TURN, P_STOMP, P_ALT_FIRE, P_JUMP, P_RIG, P_LOCATOR, P_COUNT };
+enum PadBind { P_RUN, P_RUN_TOGGLE, P_AIM, P_FIRE, P_INTERACT, P_KINESIS, P_RELOAD, P_STASIS, P_QUICK_TURN, P_STOMP, P_ALT_FIRE, P_JUMP, P_RIG, P_LOCATOR, P_COUNT };
 constexpr int kLT = kPadCode + 100, kRT = kPadCode + 101;
 struct PadDef {
     Binding b;
@@ -174,7 +185,8 @@ const PadDef kPad[P_COUNT] = {
     {{"run_toggle", "Run (click)", kPadCode + SDL_CONTROLLER_BUTTON_LEFTSTICK}, B_RUN},
     {{"aim", "Aim", kLT}, B_AIM},
     {{"fire", "Fire / Melee", kRT}, B_FIRE},
-    {{"interact", "Interact / Kinesis", kPadCode + SDL_CONTROLLER_BUTTON_A}, B_INTERACT},
+    {{"interact", "Interact", kPadCode + SDL_CONTROLLER_BUTTON_A}, B_INTERACT},
+    {{"kinesis", "Kinesis", kPadCode + SDL_CONTROLLER_BUTTON_A}, B_KINESIS},
     {{"reload", "Reload", kPadCode + SDL_CONTROLLER_BUTTON_X}, B_RELOAD},
     {{"stasis", "Stasis", kPadCode + SDL_CONTROLLER_BUTTON_Y}, B_STASIS},
     {{"quick_turn", "Quick Turn", kPadCode + SDL_CONTROLLER_BUTTON_B}, B_QUICK_TURN},
@@ -208,21 +220,67 @@ const char* pad_name(int code) {
     case SDL_CONTROLLER_BUTTON_DPAD_DOWN: return "D-pad Down";
     case SDL_CONTROLLER_BUTTON_DPAD_LEFT: return "D-pad Left";
     case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return "D-pad Right";
+    case SDL_CONTROLLER_BUTTON_PADDLE1: return "Paddle 1";
+    case SDL_CONTROLLER_BUTTON_PADDLE2: return "Paddle 2";
+    case SDL_CONTROLLER_BUTTON_PADDLE3: return "Paddle 3";
+    case SDL_CONTROLLER_BUTTON_PADDLE4: return "Paddle 4";
     case 100: return "LT";
     case 101: return "RT";
     }
     return nullptr;
 }
+// Valve's first Steam Controller (cable, dongle, Bluetooth). SDL has no type for it. Not the virtual gamepad
+// (0x11ff) that Steam Input shows games instead of the real controller: that one is an Xbox controller to them.
+bool is_steam_controller(SDL_GameController* pad) {
+    if (!pad || SDL_GameControllerGetVendor(pad) != 0x28de) return false;
+    const int p = SDL_GameControllerGetProduct(pad);
+    return p == 0x1101 || p == 0x1102 || p == 0x1105 || p == 0x1106 || p == 0x1142 || p == 0x1201 || p == 0x1202;
+}
+// The name shown for a controller button: what is printed on the one in use. (pad_name stays the name that
+// is saved in the settings file.)
+const char* pad_label(int code) {
+    if (g_pad) {
+        const SDL_GameControllerType t = SDL_GameControllerGetType(g_pad);
+        const bool ps5 = t == SDL_CONTROLLER_TYPE_PS5;
+        if (ps5 || t == SDL_CONTROLLER_TYPE_PS4 || t == SDL_CONTROLLER_TYPE_PS3) {
+            switch (code - kPadCode) {
+            case SDL_CONTROLLER_BUTTON_A: return "Cross";
+            case SDL_CONTROLLER_BUTTON_B: return "Circle";
+            case SDL_CONTROLLER_BUTTON_X: return "Square";
+            case SDL_CONTROLLER_BUTTON_Y: return "Triangle";
+            case SDL_CONTROLLER_BUTTON_BACK: return ps5 ? "Create" : t == SDL_CONTROLLER_TYPE_PS4 ? "Share" : "Select";
+            case SDL_CONTROLLER_BUTTON_START: return t == SDL_CONTROLLER_TYPE_PS3 ? "Start" : "Options";
+            case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: return "L1";
+            case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return "R1";
+            case 100: return "L2";
+            case 101: return "R2";
+            }
+        }
+        if (is_steam_controller(g_pad)) {
+            switch (code - kPadCode) {
+            case SDL_CONTROLLER_BUTTON_LEFTSTICK: return "Stick Click";
+            case SDL_CONTROLLER_BUTTON_RIGHTSTICK: return "Right Pad";
+            case SDL_CONTROLLER_BUTTON_PADDLE1: return "Right Grip";
+            case SDL_CONTROLLER_BUTTON_PADDLE2: return "Left Grip";
+            }
+        }
+    }
+    return pad_name(code);
+}
+int g_test_family = -1;              // dev: show this kind of controller's buttons
+std::atomic<int> g_text_version{0};  // grows when a prompt may have to name another key
 bool pad_code_down(int code) { return code >= kPadCode && code < kPadCode + 128 && g_pad_down[code - kPadCode]; }
 
+constexpr const char* kNoKey = "None";  // an action without a key
 void load_bindings() {
     for (int i = 0; i < B_COUNT; i++) {
-        int c = code_from_name(settings::get_string(std::string("bind_") + kBindings[i].key, ""));
-        g_bind[i] = c ? c : kBindings[i].def;
+        const std::string n = settings::get_string(std::string("bind_") + kBindings[i].key, "");
+        const int c = code_from_name(n);
+        g_bind[i] = c || n == kNoKey ? c : i == B_KINESIS ? g_bind[B_INTERACT] : kBindings[i].def;
     }
     for (int i = 0; i < P_COUNT; i++) {
         std::string n = settings::get_string(std::string("padbind_") + kPad[i].b.key, "");
-        g_padbind[i] = kPad[i].b.def;
+        g_padbind[i] = i == P_KINESIS ? g_padbind[P_INTERACT] : kPad[i].b.def;
         for (int c = kPadCode; c < kPadCode + 128; c++)
             if (const char* pn = pad_name(c); pn && n == pn) g_padbind[i] = c;
     }
@@ -386,6 +444,32 @@ void on_look_at(cpu::Ctx& c) {
 // tapped off one by one. With a keyboard one key does all of it: each press makes the move the current
 // phase is waiting for. The game has this for gamepads (emulateGrappleGestureEvent); taps are sent as
 // the pointer events its handlers expect.
+// A grab begins (state 0) with the player being moved in front of the attacker and turned to face it, both
+// animations playing meanwhile; the struggle starts once all of that is exactly done. With something in the
+// way that never happens, and the game hung in the grab. When both animations have been over for half a
+// second the rest is done at once and the struggle starts.
+void unstick_grab(u32 player, int dt_ms) {
+    static u32 fn_face = elf::find("_ZN10GameObject13aiFaceTowardsEPKS_"),
+               fn_next = elf::find("_ZN18GameObjectPlayable22stateTransitionGrappleENS_12GrappleStateE");
+    static int waited = 0;
+    const u32 foe = mem::r32(player + 0x384);
+    if (g_state != 9 || mem::r32(player + 0x37c) != 0 || !foe) {
+        waited = 0;
+        return;
+    }
+    auto playing = [](u32 obj) {  // AnimPlayer3D of the object's model: +0x2c bit 1
+        u32 model = mem::r32(obj + 0x4c), anim = model ? mem::r32(model + 0x18) : 0;
+        return anim && (mem::r32(anim + 0x2c) & 2);
+    };
+    waited = playing(player) || playing(foe) ? 0 : waited + dt_ms;
+    if (waited < 500 || !fn_face || !fn_next) return;
+    waited = 0;
+    LOGI("input: the grab did not get going by itself: starting the struggle");
+    wf32(player + 0x1b8, 0);  // (camera pitch: level)
+    cpu::call(fn_face, {player, foe});
+    cpu::call(fn_next, {player, 1});
+}
+
 int g_grab_state = 0;  // grapple state last seen; 100 = swarms attached
 bool struggle(u32 player) {
     static u32 fn_emulate = elf::find("_ZN18GameObjectPlayable26emulateGrappleGestureEventEa"),
@@ -463,6 +547,57 @@ bool input_held(u32 hud) {
     if (g_state >= 0x13 && g_state <= 0x18) return true;
     return hud && mem::r32(hud + 0x2a4) == 3 && !mem::r8(hud + 0x2a8);
 }
+bool ask(u32 fn, u32 obj) { return fn && (cpu::call(fn, {obj}) & 0xff); }
+// Does the player have the gun in this slot (4 = the stasis module)? The objects are all there from the
+// start; Weapon +0x174 says whether it has been picked up (GameObjectPlayable::isWeaponAvailable).
+bool owns_weapon(u32 player, int slot) {
+    const u32 w = mem::r32(player + 0x2d4 + 4 * u32(slot));
+    return w && mem::r8(w + 0x174);
+}
+
+// Holding something with kinesis (player state 0x12). +0x5b8: 2 = thrown, 3 = let go, the hand going down.
+constexpr int kKinesis = 0x12;
+bool holding(u32 player) { return g_state == kKinesis && mem::r32(player + 0x5b8) < 2; }
+
+u32 current_weapon(u32 player) {
+    static const u32 fn = elf::find("_ZNK18GameObjectPlayable16getCurrentWeaponEv");
+    return fn ? cpu::call(fn, {player}) : 0;
+}
+bool g_fire_after_switch = false;
+
+// An action of the player's own (the ids at the top of this file), with the checks the game leaves to the
+// phone's screen buttons.
+void player_action(u32 player, int id) {
+    static u32 fn_slash = elf::find("_ZNK18GameObjectPlayable8canSlashEv"), fn_stomp = elf::find("_ZNK18GameObjectPlayable8canStompEv"),
+               fn_state = elf::find("_ZN18GameObjectPlayable15stateTransitionENS_5StateE");
+    if (id == 11 && !owns_weapon(player, 4)) return;  // stasis without the module
+    // a shot while the Ripper changes its fire mode came from the new mode at once: it waits for the switch
+    if (id == 6 && g_aiming && ripper::switching(current_weapon(player))) {
+        g_fire_after_switch = true;
+        return;
+    }
+    // a stomp right after letting go of an object: the game would ignore it until the hand is down
+    if (id == 13 && g_state == kKinesis && mem::r32(player + 0x5b8) == 3 && fn_state) cpu::call(fn_state, {player, 0});
+    // (the game plays the swing's sound before it finds out that there is no swing now)
+    if ((id == 14 && fn_slash && !ask(fn_slash, player)) || (id == 13 && fn_stomp && !ask(fn_stomp, player))) return;
+    send_action(fn_player_event, player, id);
+}
+
+// Aim held but the weapon down (after a quick turn, kinesis, a door...): it comes back up by itself.
+std::atomic<bool> g_aim_held{false};
+void keep_aiming(u32 player, int dt_ms) {
+    static u32 fn_can = elf::find("_ZNK18GameObjectPlayable14canRaiseWeaponEv");
+    static int down_ms = 0;
+    if (!g_aim_held || g_aiming || g_state != 0 || g_paused) {
+        down_ms = 0;
+        return;
+    }
+    if ((down_ms += dt_ms) < 150 || !ask(fn_can, player)) return;
+    down_ms = 0;
+    snap_free_look(player);
+    send_action(fn_player_event, player, 6);
+}
+
 // Scripted scenes also freeze where the player faces (Brute entrance): the camera is theirs then.
 bool facing_frozen(u32 player) { return (mem::r32(player + 0x1b4) & 2) != 0; }
 
@@ -494,6 +629,7 @@ void on_player_update(cpu::Ctx& c) {
     }
     g_state = s32(mem::r32(player + 0x210));
     keep_on_floor(player, dt_ms);
+    unstick_grab(player, dt_ms);
     {
         int gs = grab_state(player);
         if (gs != g_grab_state) LOGI("input: grab state %d -> %d", g_grab_state, gs);
@@ -550,8 +686,11 @@ void on_player_update(cpu::Ctx& c) {
             }
             float yaw_rate = tweaks ? f32(tweaks + 0x54) : 0.0f;
             float px = yaw_rate > 0 ? kLookRadPerCount / yaw_rate : 1.0f;
+            // Options > Invert Y Axis (the phone's touch controls apply it, not the player)
+            static u32 fn_settings_y = elf::find("_ZN8Settings11getInstanceEv"), fn_flip = elf::find("_ZNK8Settings10isYFlippedEv");
+            const bool flip = fn_settings_y && ask(fn_flip, cpu::call(fn_settings_y, {}));
             e.x *= px;
-            e.y *= px;
+            e.y *= flip ? -px : px;
             if (free_look_enabled() && !g_free_moving && !g_aiming && g_state == 0 && !facing_frozen(player)) {
                 // standing still: orbit the camera instead of turning the player (pitch stays his)
                 static u32 fn_settings = elf::find("_ZN8Settings11getInstanceEv"),
@@ -571,7 +710,7 @@ void on_player_update(cpu::Ctx& c) {
         case EV_ACTION:
             if ((e.a == 6 || e.a == 14) && struggle(player)) break;  // fire / melee during a grab: break free
             snap_free_look(player);
-            send_action(fn_player_event, player, e.a);
+            player_action(player, e.a);
             break;
         case EV_INTERACT: {
             float look = g_free_yaw;  // where the camera looks, before the player turns to it
@@ -583,15 +722,21 @@ void on_player_update(cpu::Ctx& c) {
             }
             if (struggle(player)) break;  // during a grab the key breaks free
             snap_free_look(player);
-            interact::use(player, g_world, look, g_trace || dev::active());
+            if (holding(player)) {
+                // carrying something: a door or panel in reach is used, otherwise the object is put down
+                static u32 fn_drop = elf::find("_ZN18GameObjectPlayable16abortTelekinesisEv");
+                if (e.a != kKinesisOnly && interact::use(player, g_world, look, g_trace || dev::active(), interact::CARRYING)) break;
+                if (e.a != kUseOnly && fn_drop) cpu::call(fn_drop, {player});
+                break;
+            }
+            interact::use(player, g_world, look, g_trace || dev::active(), e.a == kUseOnly ? interact::USE : e.a == kKinesisOnly ? interact::KINESIS : interact::ANY);
             break;
         }
         case EV_HUD:
             if (hud) hud_button(hud, e.id);
             break;
         case EV_WEAPON: {
-            u32 slot = mem::r32(player + 0x2d4 + 4 * u32(e.a));  // owned weapons
-            if (slot && (cpu::call(fn_can_change_weapon, {player}) & 0xff))
+            if (owns_weapon(player, e.a) && (cpu::call(fn_can_change_weapon, {player}) & 0xff))
                 cpu::call(fn_change_weapon, {player, u32(e.a)});
             break;
         }
@@ -599,7 +744,18 @@ void on_player_update(cpu::Ctx& c) {
     }
     if (g_interact_debug && !g_paused) interact::draw_debug(player, g_world, g_free_yaw);
     if (!g_paused) debugview::draw(player, g_world);
-    if (g_player_tick % 30 == 0) interact::repair_objective_panel(g_world);
+    if (g_fire_after_switch && !ripper::switching(current_weapon(player))) {
+        g_fire_after_switch = false;
+        if (g_aiming) player_action(player, 6);
+    }
+    keep_aiming(player, dt_ms);
+    physics_fixes::update(g_world, dt_ms);
+    static int half_second = 0;
+    if ((half_second += dt_ms) >= 500) {  // (by the clock, not by frames)
+        half_second = 0;
+        interact::repair_objective_panel(g_world);
+        fixes::remove_broken_limbs(g_world, g_state == kKinesis ? cpu::call(elf::find("_ZNK18GameObjectPlayable20getTelekinesisTargetEv"), {player}) : 0);
+    }
     if (g_state != 0 && g_free_yaw != 0) {
         turn_free_look(player, g_free_yaw);
         g_free_turning = false;
@@ -631,6 +787,12 @@ void on_player_event(cpu::Ctx& c) {
 }
 
 void on_scheme_init(cpu::Ctx& c) { g_world = c.reg(1); }
+// GameWorld::~GameWorld: nothing may use that level any more (the next one can lie at the same address)
+void on_world_destroyed(cpu::Ctx& c) {
+    if (c.reg(0) == g_world) g_world = 0;
+    lights::world_destroyed(c.reg(0));
+    physics_fixes::world_destroyed();
+}
 
 // GameObjectPlayable destructor (level change, death reload): forget everything about that player
 void on_player_destroyed(cpu::Ctx& c) {
@@ -639,6 +801,7 @@ void on_player_destroyed(cpu::Ctx& c) {
     g_free_yaw = 0;
     g_free_turning = false;
     g_dead = false;
+    g_grab_state = 0;  // (dying with a swarm attached left its "TAP" on the screen)
     g_input_held = false;
     g_frames_without_player = 1000;
 }
@@ -722,7 +885,9 @@ bool in_rig_menu() {
 void go_back() {
     if (g_hud && fn_in_pause_menu && (cpu::call(fn_in_pause_menu, {g_hud}) & 0xff) && mem::r32(g_hud + 0x298) == 2)
         hud_button(g_hud, "BTN_PLAY_PAUSE");
-    else
+    // (the options: as their Back button, which puts the settings back. The key only leaves, in the main menu)
+    // (the main menu's OK / Back question does not listen to the key at all)
+    else if (!(patches::options_open() && menu_nav::press("BTN_BACK")) && !(menu_screens::asking() && menu_nav::press("BTN_NO")))
         back_key();
 }
 
@@ -744,7 +909,38 @@ int pad_binding_count() { return P_COUNT; }
 bool using_pad() { return g_pad_active; }
 const Binding& binding(int i) { return i >= kPadBindBase ? kPad[i - kPadBindBase].b : kBindings[i]; }
 int binding_code(int i) { return i >= kPadBindBase ? g_padbind[i - kPadBindBase] : g_bind[i]; }
+int text_version() { return g_text_version; }
+std::string pad_label_of(int button, const char* name) {
+    if (!pad_icons::ready() || button < 0 || button >= pad_icons::BUTTONS) return name;
+    using namespace pad_icons;
+    Family family = XBOX360;  // (also what unknown ones are made to look like)
+    switch (g_pad ? SDL_GameControllerGetType(g_pad) : SDL_CONTROLLER_TYPE_UNKNOWN) {
+    case SDL_CONTROLLER_TYPE_XBOXONE: family = XBOX; break;
+    case SDL_CONTROLLER_TYPE_PS3: family = PS3; break;
+    case SDL_CONTROLLER_TYPE_PS4: family = PS4; break;
+    case SDL_CONTROLLER_TYPE_PS5: family = PS5; break;
+    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO:
+    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: family = SWITCH; break;
+    default: break;
+    }
+    if (is_steam_controller(g_pad)) family = STEAM;
+    if (g_test && g_test_family >= 0) family = Family(g_test_family);
+    const std::string picture = text(family, button);
+    return picture.empty() ? name : picture;
+}
+void set_test_family(int family) { g_test_family = family, g_text_version++; }
+std::string code_label(int code) {
+    if (code < kPadCode) return code_name(code);
+    const char* p = pad_label(code);
+    if (!p) return "Button ?";
+    const int b = code - kPadCode;
+    return pad_label_of(code == kLT ? pad_icons::LEFT_TRIGGER : code == kRT ? pad_icons::RIGHT_TRIGGER
+                        : b == SDL_CONTROLLER_BUTTON_PADDLE1 ? pad_icons::RIGHT_GRIP : b == SDL_CONTROLLER_BUTTON_PADDLE2 ? pad_icons::LEFT_GRIP : b <= SDL_CONTROLLER_BUTTON_DPAD_RIGHT ? b : -1, p);
+}
 void reset_pad_bindings() {
+    g_text_version++;
     for (int i = 0; i < P_COUNT; i++) {
         g_padbind[i] = kPad[i].b.def;
         settings::set_string(std::string("padbind_") + kPad[i].b.key, code_name(g_padbind[i]));
@@ -752,10 +948,10 @@ void reset_pad_bindings() {
 }
 std::string action_label(const std::string& key, bool pad) {
     if (pad) {
-        if (key.rfind("move_", 0) == 0) return "Left Stick";
+        if (key.rfind("move_", 0) == 0) return pad_label_of(pad_icons::LEFT_STICK, "Left Stick");
         const std::string k = key == "melee" ? "fire" : key;  // melee is the fire button while not aiming
         for (int i = 0; i < P_COUNT; i++)
-            if (k == kPad[i].b.key) return code_name(g_padbind[i]);
+            if (k == kPad[i].b.key) return code_label(g_padbind[i]);
         return "?";
     }
     for (int i = 0; i < B_COUNT; i++)
@@ -763,22 +959,38 @@ std::string action_label(const std::string& key, bool pad) {
     return "?";
 }
 void set_binding(int i, int code) {
+    g_text_version++;
     if (i >= kPadBindBase) {  // controller: buttons may be shared (the action taken depends on aiming)
         if (i - kPadBindBase >= P_COUNT) return;
+        if (i - kPadBindBase == P_INTERACT && g_padbind[P_KINESIS] == g_padbind[P_INTERACT]) set_binding(kPadBindBase + P_KINESIS, code);
         g_padbind[i - kPadBindBase] = code;
         settings::set_string(std::string("padbind_") + kPad[i - kPadBindBase].b.key, code_name(code));
         return;
     }
     if (i < 0 || i >= B_COUNT) return;
+    // Interact and Kinesis may share a key: they move together, until Kinesis is given another one
+    const bool shared = g_bind[B_INTERACT] == g_bind[B_KINESIS], both = i == B_INTERACT && shared;
+    if (i == B_KINESIS && code == g_bind[B_INTERACT]) {
+        g_bind[i] = code;
+        settings::set_string(std::string("bind_") + kBindings[i].key, code_name(code));
+        return;
+    }
     for (int k = 0; k < B_COUNT; k++)
         if (k != i && g_bind[k] == code) {
-            g_bind[k] = g_bind[i];
+            g_bind[k] = i == B_KINESIS && shared ? 0 : g_bind[i];  // (its old key is still Interact's)
             settings::set_string(std::string("bind_") + kBindings[k].key, code_name(g_bind[k]));
         }
     g_bind[i] = code;
     settings::set_string(std::string("bind_") + kBindings[i].key, code_name(code));
+    if (both) g_bind[B_KINESIS] = code, settings::set_string(std::string("bind_") + kBindings[B_KINESIS].key, code_name(code));
+}
+void reload_bindings() {
+    g_capture = -1;
+    g_text_version++;
+    load_bindings();
 }
 void reset_bindings() {
+    g_text_version++;
     for (int i = 0; i < B_COUNT; i++) {
         g_bind[i] = kBindings[i].def;
         settings::set_string(std::string("bind_") + kBindings[i].key, code_name(g_bind[i]));
@@ -793,6 +1005,7 @@ std::string code_name(int code) {
         const char* m = mouse_name(code - kMouseCode);
         return m ? m : "Mouse ?";
     }
+    if (code == 0) return kNoKey;
     const char* n = SDL_GetScancodeName(SDL_Scancode(code));
     return n && *n ? n : "?";
 }
@@ -898,10 +1111,12 @@ void install() {
         u32 a = elf::find(h.sym);
         if (!a || !cpu::hook_entry(a, h.name, h.fn)) LOGW("input: cannot hook %s", h.name);
     }
+    if (u32 f = elf::find("_ZN9GameWorldD1Ev"); !f || !cpu::hook_entry(f + 0xc, "GameWorld::~GameWorld", on_world_destroyed)) LOGW("input: cannot hook ~GameWorld");
 }
 
 // Press / release of a bound input during gameplay.
-void press_action(int b) {
+void press_action(int b, bool pad = false) {
+    const bool shared = pad ? g_padbind[P_INTERACT] == g_padbind[P_KINESIS] : g_bind[B_INTERACT] == g_bind[B_KINESIS];
     switch (b) {
     case B_AIM:
         g_rmb = true;
@@ -909,7 +1124,9 @@ void press_action(int b) {
         if (g_moving) {
             float mx = float(bind_down(B_RIGHT)) - float(bind_down(B_LEFT));
             float my = float(bind_down(B_BACK)) - float(bind_down(B_FORWARD));
-            float len = std::sqrt(mx * mx + my * my);
+            if (mx == 0 && my == 0) mx = g_axis[0], my = g_axis[1];  // (moving with the stick)
+            float len = std::max(1.0f, std::sqrt(mx * mx + my * my));
+            if (mx == 0 && my == 0) len = 0;
             if (len > 0) push({EV_MOVE, 0, mx / len, my / len, 0});
         }
         if (!g_aiming) action(6);  // raise weapon
@@ -924,7 +1141,10 @@ void press_action(int b) {
             action(14);  // not aiming: melee
         }
         break;
-    case B_INTERACT: push({EV_INTERACT}); break;
+    case B_INTERACT: push({EV_INTERACT, shared ? 0 : kUseOnly}); break;
+    case B_KINESIS:
+        if (!shared) push({EV_INTERACT, kKinesisOnly});
+        break;
     case B_RELOAD: action(10); break;
     case B_STASIS: action(11); break;
     case B_QUICK_TURN: action(8); break;
@@ -1038,6 +1258,8 @@ void pad_button(int code, bool down) {
         case SDL_CONTROLLER_BUTTON_DPAD_LEFT: synth_key(SDL_SCANCODE_LEFT, SDLK_LEFT); break;
         case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: synth_key(SDL_SCANCODE_RIGHT, SDLK_RIGHT); break;
         case SDL_CONTROLLER_BUTTON_A: synth_key(SDL_SCANCODE_RETURN, SDLK_RETURN); break;
+        case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: synth_key(SDL_SCANCODE_PAGEUP, SDLK_PAGEUP); break;
+        case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: synth_key(SDL_SCANCODE_PAGEDOWN, SDLK_PAGEDOWN); break;
         case SDL_CONTROLLER_BUTTON_B:
         case SDL_CONTROLLER_BUTTON_START:
             if (in_rig) hud_button(g_hud, "BTN_RIG");  // (the back key would open the pause menu over it)
@@ -1066,7 +1288,7 @@ void pad_button(int code, bool down) {
         // one button can carry two actions: which one depends on whether the weapon is up
         if (p == P_RUN_TOGGLE) g_run_toggle = !g_run_toggle;
         if (act == B_RUN || ((act == B_ALT_FIRE || act == B_JUMP) && !aiming) || ((act == B_STOMP || act == B_QUICK_TURN) && aiming)) continue;
-        press_action(act);
+        press_action(act, true);
     }
     if (bound || !down) return;
     // D-pad: the four weapons (unless bound to something)
@@ -1075,30 +1297,61 @@ void pad_button(int code, bool down) {
     if (w >= 0) push({EV_WEAPON, w});
 }
 
+// The controller the player uses: the first one, then whichever was touched last. (All of them are open. The
+// Steam Controller's receiver counts as one even while its controller is switched off.)
+std::vector<SDL_GameController*> g_pads;
+SDL_JoystickID pad_id(SDL_GameController* pad) { return SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad)); }
+void use_pad(SDL_GameController* pad) {
+    if (pad == g_pad) return;
+    for (int c = 0; c < 128; c++)
+        if (g_pad_down[c]) pad_button(kPadCode + c, false);
+    std::memset(g_axis, 0, sizeof g_axis);
+    g_pad = pad;
+    g_text_version++;
+    if (pad) LOGI("input: controller in use: %s", SDL_GameControllerName(pad));
+}
+// An input of controller `id`: false if it is to be ignored, coming from one that is just lying there.
+bool from_used_pad(SDL_JoystickID id, bool meant) {
+    if (!g_pad || pad_id(g_pad) == id) return true;
+    const auto it = std::find_if(g_pads.begin(), g_pads.end(), [&](SDL_GameController* p) { return pad_id(p) == id; });
+    if (it == g_pads.end()) return true;  // (test commands)
+    if (meant) use_pad(*it);
+    return meant;
+}
+
 // Controller events; true if `e` was one.
 bool pad_event(const SDL_Event& e) {
     switch (e.type) {
     case SDL_CONTROLLERDEVICEADDED:
-        if (!g_pad) {
-            g_pad = SDL_GameControllerOpen(e.cdevice.which);
-            LOGI("input: controller connected: %s", g_pad ? SDL_GameControllerName(g_pad) : SDL_GetError());
+        if (SDL_GameController* pad = SDL_GameControllerOpen(e.cdevice.which); !pad) {
+            LOGI("input: cannot use a controller: %s", SDL_GetError());
+        } else if (std::find(g_pads.begin(), g_pads.end(), pad) != g_pads.end()) {
+            SDL_GameControllerClose(pad);  // (open already: counted twice)
+        } else {
+            g_pads.push_back(pad);
+            LOGI("input: controller connected: %s", SDL_GameControllerName(pad));
+            if (!g_pad) use_pad(pad);
         }
         return true;
     case SDL_CONTROLLERDEVICEREMOVED:
-        if (g_pad && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(g_pad)) == e.cdevice.which) {
-            SDL_GameControllerClose(g_pad);
-            g_pad = nullptr;
-            g_pad_active = false;
-            for (int c = 0; c < 128; c++)
-                if (g_pad_down[c]) pad_button(kPadCode + c, false);
-            std::memset(g_axis, 0, sizeof g_axis);
-            LOGI("input: controller disconnected");
+        for (size_t i = 0; i < g_pads.size(); i++) {
+            SDL_GameController* const pad = g_pads[i];
+            if (pad_id(pad) != e.cdevice.which) continue;
+            LOGI("input: controller disconnected: %s", SDL_GameControllerName(pad));
+            g_pads.erase(g_pads.begin() + long(i));
+            if (pad == g_pad) {
+                use_pad(g_pads.empty() ? nullptr : g_pads.back());
+                g_pad_active = false;
+            }
+            SDL_GameControllerClose(pad);
+            break;
         }
         return true;
     case SDL_CONTROLLERBUTTONDOWN:
     case SDL_CONTROLLERBUTTONUP: {
         bool down = e.type == SDL_CONTROLLERBUTTONDOWN;
         int code = kPadCode + e.cbutton.button;
+        if (!from_used_pad(e.cbutton.which, down)) return true;
         if (down) g_pad_active = true;
         if (int cap = g_capture; cap >= kPadBindBase && down) {  // Options: waiting for a button to bind
             if (e.cbutton.button != SDL_CONTROLLER_BUTTON_START && pad_name(code)) {
@@ -1115,6 +1368,7 @@ bool pad_event(const SDL_Event& e) {
         int a = e.caxis.axis;
         if (a < 0 || a >= 8) return true;
         float v = std::clamp(float(e.caxis.value) / 32767.0f, -1.0f, 1.0f);
+        if (!from_used_pad(e.caxis.which, std::fabs(v) > 0.5f)) return true;
         g_axis[a] = v;
         if (std::fabs(v) > 0.5f) g_pad_active = true;
         if (a == SDL_CONTROLLER_AXIS_TRIGGERLEFT || a == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
@@ -1138,6 +1392,7 @@ bool pad_event(const SDL_Event& e) {
 
 bool event(const SDL_Event& e, SDL_Window* win) {
     if (pad_event(e)) return true;
+    if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST && !g_test) release_all();  // (Alt+Tab: no key stays held)
     // keyboard or mouse in use again: prompts go back to keys
     if ((e.type == SDL_KEYDOWN && e.key.keysym.unused != kSynth) || e.type == SDL_MOUSEBUTTONDOWN ||
         (e.type == SDL_MOUSEMOTION && std::abs(e.motion.xrel) + std::abs(e.motion.yrel) > 6))
@@ -1157,6 +1412,10 @@ bool event(const SDL_Event& e, SDL_Window* win) {
         }
     } else if (cap >= 0) {
         int code = 0;
+        if (e.type == SDL_KEYDOWN && e.key.keysym.unused == kSynth) {
+            g_capture = -1;  // a controller button, in its disguise as a menu key: not a key to bind
+            return true;
+        }
         if (e.type == SDL_KEYDOWN && !e.key.repeat) {
             if (e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
                 g_capture = -1;
@@ -1216,7 +1475,7 @@ bool event(const SDL_Event& e, SDL_Window* win) {
         // (the RIG never offers it; selecting it leaves the player empty-handed and frozen)
         for (int i = 1; i <= 4; i++) {
             int w = ((cur + dir * i) % 4 + 4) % 4;
-            if (mem::r32(player + 0x2d4 + 4 * u32(w))) {
+            if (owns_weapon(player, w)) {
                 push({EV_WEAPON, w});
                 break;
             }
@@ -1284,8 +1543,8 @@ bool frame(SDL_Window* win) {
         g_frames_without_player++;
     }
     const bool* ks = g_keys;
-    // holding Left Alt frees the cursor so it can be used as a touch pointer
-    bool want = gameplay_active() && !ks[SDL_SCANCODE_LALT] && (g_test || (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS));
+    // holding Left Alt frees the cursor so it can be used as a touch pointer (unless an action is bound to it)
+    bool want = gameplay_active() && !(ks[SDL_SCANCODE_LALT] && !code_bound(SDL_SCANCODE_LALT)) && (g_test || (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS));
     if (want != g_mouse_captured) {
         if (!g_test) SDL_SetRelativeMouseMode(want ? SDL_TRUE : SDL_FALSE);
         LOGI("input: gameplay controls %s", want ? "active (mouse captured)" : "released");
@@ -1297,10 +1556,11 @@ bool frame(SDL_Window* win) {
             push({EV_MOVE});
             g_moving = false;
         }
-        if (!want) g_rmb = g_lmb = false;
+        if (!want) g_rmb = g_lmb = g_aim_held = false;
     }
-    // no arrow over menus that are being used with a controller; moving the mouse brings it back
-    if (static bool shown = true; !g_test && shown == (g_pad_active && !g_mouse_captured)) {
+    // no arrow in cinematics, nor over menus that are being used with a controller; moving the mouse brings
+    // it back there
+    if (static bool shown = true; !g_test && shown == ((g_pad_active || cinematic_playing()) && !g_mouse_captured)) {
         shown = !shown;
         SDL_ShowCursor(shown ? SDL_ENABLE : SDL_DISABLE);
     }
@@ -1393,6 +1653,8 @@ bool frame(SDL_Window* win) {
     } else {
         lower_retry = 0;
     }
+
+    g_aim_held = g_rmb;
 
     // left click while the weapon was still being raised: fire once it is up
     if (g_pending_fire > 0) {

@@ -107,16 +107,18 @@ bool import(const std::string& apk_path, const std::string& dest_dir) {
     }
     // the game library: fan-fixed APKs keep the original ARM32 library in assets/guest_libs
     const char* lib_candidates[] = {"assets/guest_libs/libDeadSpace.so", "lib/armeabi/libDeadSpace.so",
-                                    "lib/armeabi-v7a/libDeadSpace.so"};
+                                    "lib/armeabi-v7a/libDeadSpace.so", "assets/game/libDeadSpace32.so"};
     std::vector<uint8_t> lib;
     bool original = false;  // the library came from the APK's own lib/ folder: an unmodified APK
+    bool nested = false;    // the "Reanimated" APK: the game is a folder in its assets, with the original's ATC textures
     for (const char* cand : lib_candidates)
         for (auto& e : entries)
             if (e.name == cand && lib.empty()) {
                 std::vector<uint8_t> d;
                 if (extract(f, e, d) && is_arm32_elf(d)) {
                     lib = std::move(d);
-                    original = std::strncmp(cand, "lib/", 4) == 0;
+                    nested = std::strncmp(cand, "assets/game/", 12) == 0;
+                    original = nested || std::strncmp(cand, "lib/", 4) == 0;
                     LOGI("game library: %s", cand);
                 }
             }
@@ -131,12 +133,18 @@ bool import(const std::string& apk_path, const std::string& dest_dir) {
         if (e.name.rfind("assets/", 0) != 0 || e.name.back() == '/' || e.name.find("..") != std::string::npos)
             continue;
         if (e.name.rfind("assets/guest_libs/", 0) == 0) continue;
+        std::string to = e.name;
+        if (nested) {
+            const bool hd = to.rfind("assets/texture_hd/", 0) == 0;  // its larger textures (texpack.cpp)
+            if (!hd && to.rfind("assets/game/assets/", 0) != 0) continue;
+            to.erase(0, hd ? 7 : 12);
+        }
         std::vector<uint8_t> d;
         if (!extract(f, e, d)) {
             LOGE("failed to extract %s", e.name.c_str());
             return false;
         }
-        fs::path out = dest / fs::u8path(e.name);
+        fs::path out = dest / fs::u8path(to);
         fs::create_directories(out.parent_path());
         std::ofstream o(out, std::ios::binary);
         o.write(reinterpret_cast<const char*>(d.data()), std::streamsize(d.size()));
@@ -152,6 +160,19 @@ bool import(const std::string& apk_path, const std::string& dest_dir) {
     else fs::remove(dest / "atc_textures", ec);
     LOGI("imported %zu asset files (%.1f MB) into %s", n, bytes / 1048576.0, dest_dir.c_str());
     return true;
+}
+
+std::string missing_data(const std::string& assets_dir) {
+    const fs::path pub = fs::u8path(assets_dir) / "published";
+    std::string needed, other;
+    auto check = [&](const char* name, std::string& list) {
+        std::error_code ec;
+        if (!fs::is_directory(pub / name, ec) || fs::is_empty(pub / name, ec)) list += (list.empty() ? "" : ", ") + std::string(name);
+    };
+    for (const char* name : {"data", "fonts", "layoutdata", "maps", "models", "texturepacks_ui", "textures"}) check(name, needed);
+    for (const char* name : {"particles", "sounds", "stringdata"}) check(name, other);  // (it starts without these)
+    if (needed.empty() && !other.empty()) LOGW("game data is missing in %s/published: %s", assets_dir.c_str(), other.c_str());
+    return needed.empty() || other.empty() ? needed : needed + ", " + other;
 }
 
 }  // namespace apk

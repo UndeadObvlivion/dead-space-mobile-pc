@@ -24,6 +24,7 @@
 #include <thread>
 
 #include "apk.h"
+#include "app_icon.h"
 #include "log.h"
 #include "version.h"
 
@@ -96,13 +97,13 @@ bool has_game_data(const std::wstring& dir) {
     return fs::exists(fs::path(dir) / L"gamedata" / L"libDeadSpace.so", ec);
 }
 
-bool make_shortcut(const std::wstring& lnk, const std::wstring& target, const std::wstring& workdir, const std::wstring& args = L"") {
+bool make_shortcut(const std::wstring& lnk, const std::wstring& target, const std::wstring& workdir, const std::wstring& icon) {
     IShellLinkW* sl = nullptr;
     if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, reinterpret_cast<void**>(&sl)))) return false;
     sl->SetPath(target.c_str());
     sl->SetWorkingDirectory(workdir.c_str());
-    sl->SetArguments(args.c_str());
     sl->SetDescription(APP_NAME);
+    if (!icon.empty()) sl->SetIconLocation(icon.c_str(), 0);
     IPersistFile* pf = nullptr;
     bool ok = false;
     if (SUCCEEDED(sl->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&pf)))) {
@@ -111,6 +112,27 @@ bool make_shortcut(const std::wstring& lnk, const std::wstring& target, const st
     }
     sl->Release();
     return ok;
+}
+
+// The game's icon, made from the game data in the folder (app_icon.h); "" = the program's own one is used.
+std::wstring make_icon(const std::wstring& dir) {
+    const std::string gd = utf8((fs::path(dir) / L"gamedata").wstring());
+    return fs::path(wide(app_icon::make(gd, gd + "/assets"))).make_preferred().wstring();
+}
+
+// Gives a shortcut that is already there an icon, and leaves the rest of it alone.
+void set_shortcut_icon(const std::wstring& lnk, const std::wstring& icon) {
+    IShellLinkW* sl = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, reinterpret_cast<void**>(&sl)))) return;
+    IPersistFile* pf = nullptr;
+    if (SUCCEEDED(sl->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&pf)))) {
+        if (SUCCEEDED(pf->Load(lnk.c_str(), STGM_READWRITE))) {
+            sl->SetIconLocation(icon.c_str(), 0);
+            pf->Save(lnk.c_str(), TRUE);
+        }
+        pf->Release();
+    }
+    sl->Release();
 }
 
 void set_reg(HKEY k, const wchar_t* name, const std::wstring& v) {
@@ -167,8 +189,15 @@ int update_run(DWORD pid, const std::wstring& dir, int argc, LPWSTR* argv) {
         wchar_t where[MAX_PATH * 4];
         DWORD n = sizeof where;
         if (RegGetValueW(HKEY_CURRENT_USER, UNINSTALL_KEY, L"InstallLocation", RRF_RT_REG_SZ, nullptr, where, &n) == ERROR_SUCCESS &&
-            fs::equivalent(where, d, ec))  // (this copy is the installed one)
+            fs::equivalent(where, d, ec)) {  // (this copy is the installed one)
             RegSetKeyValueW(HKEY_CURRENT_USER, UNINSTALL_KEY, L"DisplayVersion", REG_SZ, APP_VERSION, sizeof APP_VERSION);
+            if (const std::wstring icon = make_icon(dir); !icon.empty()) {  // (versions before 1.2.0 had none)
+                CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+                for (const auto& folder : {FOLDERID_Programs, FOLDERID_Desktop})
+                    set_shortcut_icon(known_folder(folder) + L"\\Dead Space Mobile PC Port.lnk", icon);
+                CoUninitialize();
+            }
+        }
     } catch (const std::wstring& e) {
         MessageBoxW(nullptr, (L"The update could not be installed. Your current version still works.\n\n" + e).c_str(), APP_NAME, MB_ICONWARNING);
         result = 1;
@@ -224,11 +253,12 @@ void install(std::wstring dir, std::wstring apk, bool desktop) {
 
         status(L"Creating shortcuts...");
         const std::wstring exe = (fs::path(dir) / L"deadspace.exe").wstring(), un = (fs::path(dir) / L"uninstall.exe").wstring();
+        const std::wstring icon = make_icon(dir);
         CopyFileW(self_path().c_str(), un.c_str(), FALSE);
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         const std::wstring programs = known_folder(FOLDERID_Programs);
-        if (!programs.empty()) make_shortcut(programs + L"\\Dead Space Mobile PC Port.lnk", exe, dir);
-        if (desktop) make_shortcut(known_folder(FOLDERID_Desktop) + L"\\Dead Space Mobile PC Port.lnk", exe, dir);
+        if (!programs.empty()) make_shortcut(programs + L"\\Dead Space Mobile PC Port.lnk", exe, dir, icon);
+        if (desktop) make_shortcut(known_folder(FOLDERID_Desktop) + L"\\Dead Space Mobile PC Port.lnk", exe, dir, icon);
         CoUninitialize();
 
         HKEY k;
@@ -237,7 +267,7 @@ void install(std::wstring dir, std::wstring apk, bool desktop) {
             set_reg(k, L"DisplayVersion", APP_VERSION);
             set_reg(k, L"Publisher", L"Dead Space Mobile PC Port (fan project)");
             set_reg(k, L"InstallLocation", dir);
-            set_reg(k, L"DisplayIcon", exe);
+            set_reg(k, L"DisplayIcon", icon.empty() ? exe : icon);
             set_reg(k, L"UninstallString", L"\"" + un + L"\" /uninstall");
             DWORD one = 1;
             RegSetValueExW(k, L"NoModify", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&one), sizeof one);
@@ -375,7 +405,14 @@ LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         g_busy = false;
         if (g_result.empty()) {
             status(L"Installed.");
-            if (MessageBoxW(h, (std::wstring(APP_NAME) + L" is installed.\n\nStart the game now?").c_str(), APP_NAME, MB_YESNO | MB_ICONINFORMATION) == IDYES)
+            const std::wstring assets = g_installed_dir + L"\\gamedata\\assets";
+            if (const std::string missing = apk::missing_data(utf8(assets)); !missing.empty())
+                MessageBoxW(h,
+                            (std::wstring(APP_NAME) + L" is installed, but it cannot start yet: your APK does not have all of the game data inside. "
+                             L"(The Play Store version downloaded it separately.)\n\nCopy these folders from your Dead Space data to\n" + assets +
+                             L"\\published\n\n" + wide(missing) + L"\n\nOr run this installer again with an APK that has the data inside.").c_str(),
+                            APP_NAME, MB_ICONWARNING);
+            else if (MessageBoxW(h, (std::wstring(APP_NAME) + L" is installed.\n\nStart the game now?").c_str(), APP_NAME, MB_YESNO | MB_ICONINFORMATION) == IDYES)
                 ShellExecuteW(nullptr, L"open", (g_installed_dir + L"\\deadspace.exe").c_str(), nullptr, g_installed_dir.c_str(), SW_SHOWNORMAL);
             DestroyWindow(h);
         } else {
@@ -410,6 +447,7 @@ int run_installer(HINSTANCE inst) {
     wc.hInstance = inst;
     wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
     wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
+    wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
     wc.lpszClassName = L"DeadSpacePortSetup";
     RegisterClassW(&wc);
     const int W = 620, H = 400;
@@ -432,6 +470,7 @@ int run_installer(HINSTANCE inst) {
     SendMessageW(g_desktop, BM_SETCHECK, BST_CHECKED, 0);
     g_status = make(L"STATIC", L"Needs about 400 MB of free space. No administrator rights are required.", 0, 20, 290, 570, 20, ID_STATUS);
     g_install = make(L"BUTTON", L"Install", BS_DEFPUSHBUTTON | WS_TABSTOP, 470, 318, 120, 32, ID_INSTALL);
+    make(L"STATIC", L"The port is free software under the GNU GPL, version 3. Source code and license:\r\ngithub.com/UndeadObvlivion/dead-space-mobile-pc", 0, 20, 318, 440, 34, 0);
     refresh_keep();
 
     ShowWindow(g_wnd, SW_SHOW);

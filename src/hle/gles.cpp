@@ -10,7 +10,9 @@
 #include <vector>
 
 #include "hle/gles.h"
+#include "pad_icons.h"
 #include "texpack.h"
+#include "texture_codec.h"
 #include "hle/hle.h"
 #include "render/native.h"
 
@@ -101,7 +103,9 @@ GLuint g_bound_tex[4] = {};
 
 struct TexInfo {
     bool replaced = false;  // its image comes from a texture pack (the game's own mip levels are not used)
+    bool atc = false;       // labelled ATC and it really is (see real_atc)
     int w = 0, h = 0;
+    int scale = 1;  // how many times larger it was uploaded (pad_icons::page_scale)
     int crop[4] = {0, 0, 0, 0};
 };
 std::unordered_map<GLuint, TexInfo> g_tex;
@@ -252,205 +256,6 @@ void set_array(int k, GLint size, GLenum type, GLsizei stride, u32 ptr) {
     a.buffer = g_array_buffer;
 }
 
-// ---------------------------------------------------------------- texture decoding
-// ETC2 RGB block (superset of ETC1: adds T, H and planar modes). out: 16 x RGBA, row-major.
-void decode_etc2_color(const u8* b, u8* out) {
-    static const int etc1_tbl[8][4] = {{2, 8, -2, -8}, {5, 17, -5, -17}, {9, 29, -9, -29}, {13, 42, -13, -42},
-                                       {18, 60, -18, -60}, {24, 80, -24, -80}, {33, 106, -33, -106},
-                                       {47, 183, -47, -183}};
-    static const int dist[8] = {3, 6, 11, 16, 23, 32, 41, 64};
-    u32 hi = (u32(b[0]) << 24) | (u32(b[1]) << 16) | (u32(b[2]) << 8) | b[3];
-    u32 lo = (u32(b[4]) << 24) | (u32(b[5]) << 16) | (u32(b[6]) << 8) | b[7];
-    auto cl = [](int v) { return v < 0 ? 0 : v > 255 ? 255 : v; };
-    auto idx = [&](int x, int y) {
-        int i = x * 4 + y;
-        return int(((lo >> i) & 1) | (((lo >> (i + 16)) & 1) << 1));
-    };
-    auto put = [&](int x, int y, int r, int g, int bl) {
-        u8* p = out + (y * 4 + x) * 4;
-        p[0] = u8(cl(r));
-        p[1] = u8(cl(g));
-        p[2] = u8(cl(bl));
-        p[3] = 255;
-    };
-    bool diff = (hi >> 1) & 1, flip = hi & 1;
-    int base[2][3];
-    if (diff) {
-        int r = (hi >> 27) & 31, g = (hi >> 19) & 31, bl = (hi >> 11) & 31;
-        auto s3 = [](int v) { return v & 4 ? v - 8 : v; };
-        int r2 = r + s3((hi >> 24) & 7), g2 = g + s3((hi >> 16) & 7), b2 = bl + s3((hi >> 8) & 7);
-        if (r2 < 0 || r2 > 31) {  // T mode
-            int R1 = int((((hi >> 27) & 3) << 2) | ((hi >> 24) & 3)), G1 = (hi >> 20) & 15, B1 = (hi >> 16) & 15;
-            int R2 = (hi >> 12) & 15, G2 = (hi >> 8) & 15, B2 = (hi >> 4) & 15;
-            int d = dist[(((hi >> 2) & 3) << 1) | (hi & 1)];
-            int p[4][3] = {{R1 * 17, G1 * 17, B1 * 17}, {R2 * 17 + d, G2 * 17 + d, B2 * 17 + d},
-                           {R2 * 17, G2 * 17, B2 * 17}, {R2 * 17 - d, G2 * 17 - d, B2 * 17 - d}};
-            for (int x = 0; x < 4; x++)
-                for (int y = 0; y < 4; y++) {
-                    int* c = p[idx(x, y)];
-                    put(x, y, c[0], c[1], c[2]);
-                }
-            return;
-        }
-        if (g2 < 0 || g2 > 31) {  // H mode
-            int R1 = (hi >> 27) & 15, G1 = int((((hi >> 24) & 7) << 1) | ((hi >> 20) & 1));
-            int B1 = int((((hi >> 19) & 1) << 3) | ((hi >> 15) & 7));
-            int R2 = (hi >> 11) & 15, G2 = (hi >> 7) & 15, B2 = (hi >> 3) & 15;
-            int o1 = (R1 << 8) | (G1 << 4) | B1, o2 = (R2 << 8) | (G2 << 4) | B2;
-            int d = dist[(((hi >> 2) & 1) << 2) | ((hi & 1) << 1) | (o1 >= o2 ? 1 : 0)];
-            int p[4][3] = {{R1 * 17 + d, G1 * 17 + d, B1 * 17 + d}, {R1 * 17 - d, G1 * 17 - d, B1 * 17 - d},
-                           {R2 * 17 + d, G2 * 17 + d, B2 * 17 + d}, {R2 * 17 - d, G2 * 17 - d, B2 * 17 - d}};
-            for (int x = 0; x < 4; x++)
-                for (int y = 0; y < 4; y++) {
-                    int* c = p[idx(x, y)];
-                    put(x, y, c[0], c[1], c[2]);
-                }
-            return;
-        }
-        if (b2 < 0 || b2 > 31) {  // planar
-            int R0 = (hi >> 25) & 63, G0 = int((((hi >> 24) & 1) << 6) | ((hi >> 17) & 63));
-            int B0 = int((((hi >> 16) & 1) << 5) | (((hi >> 11) & 3) << 3) | ((hi >> 7) & 7));
-            int RH = int((((hi >> 2) & 31) << 1) | (hi & 1)), GH = (lo >> 25) & 127, BH = (lo >> 19) & 63;
-            int RV = (lo >> 13) & 63, GV = (lo >> 6) & 127, BV = lo & 63;
-            auto e6 = [](int v) { return (v << 2) | (v >> 4); };
-            auto e7 = [](int v) { return (v << 1) | (v >> 6); };
-            int O[3] = {e6(R0), e7(G0), e6(B0)}, H[3] = {e6(RH), e7(GH), e6(BH)}, V[3] = {e6(RV), e7(GV), e6(BV)};
-            for (int x = 0; x < 4; x++)
-                for (int y = 0; y < 4; y++) {
-                    int c[3];
-                    for (int k = 0; k < 3; k++) c[k] = (x * (H[k] - O[k]) + y * (V[k] - O[k]) + 4 * O[k] + 2) >> 2;
-                    put(x, y, c[0], c[1], c[2]);
-                }
-            return;
-        }
-        auto e5 = [](int v) { return (v << 3) | (v >> 2); };
-        base[0][0] = e5(r); base[0][1] = e5(g); base[0][2] = e5(bl);
-        base[1][0] = e5(r2); base[1][1] = e5(g2); base[1][2] = e5(b2);
-    } else {
-        base[0][0] = ((hi >> 28) & 15) * 17; base[1][0] = ((hi >> 24) & 15) * 17;
-        base[0][1] = ((hi >> 20) & 15) * 17; base[1][1] = ((hi >> 16) & 15) * 17;
-        base[0][2] = ((hi >> 12) & 15) * 17; base[1][2] = ((hi >> 8) & 15) * 17;
-    }
-    int t[2] = {int((hi >> 5) & 7), int((hi >> 2) & 7)};
-    for (int x = 0; x < 4; x++)
-        for (int y = 0; y < 4; y++) {
-            int sub = flip ? (y >= 2) : (x >= 2);
-            int m = etc1_tbl[t[sub]][idx(x, y)];
-            put(x, y, base[sub][0] + m, base[sub][1] + m, base[sub][2] + m);
-        }
-}
-
-// EAC alpha block (as used by ETC2 RGBA8)
-void decode_eac_alpha(const u8* b, u8* out) {
-    static const int tbl[16][8] = {
-        {-3, -6, -9, -15, 2, 5, 8, 14}, {-3, -7, -10, -13, 2, 6, 9, 12}, {-2, -5, -8, -13, 1, 4, 7, 12},
-        {-2, -4, -6, -13, 1, 3, 5, 12}, {-3, -6, -8, -12, 2, 5, 7, 11}, {-3, -7, -9, -11, 2, 6, 8, 10},
-        {-4, -7, -8, -11, 3, 6, 7, 10}, {-3, -5, -8, -11, 2, 4, 7, 10}, {-2, -6, -8, -10, 1, 5, 7, 9},
-        {-2, -5, -8, -10, 1, 4, 7, 9},  {-2, -4, -8, -10, 1, 3, 7, 9},  {-2, -5, -7, -10, 1, 4, 6, 9},
-        {-3, -4, -7, -10, 2, 3, 6, 9},  {-1, -2, -3, -10, 0, 1, 2, 9},  {-4, -6, -8, -9, 3, 5, 7, 8},
-        {-3, -5, -7, -9, 2, 4, 6, 8}};
-    int base = b[0], mult = b[1] >> 4;
-    const int* t = tbl[b[1] & 15];
-    u64 bits = 0;
-    for (int i = 0; i < 6; i++) bits = (bits << 8) | b[2 + i];
-    for (int x = 0; x < 4; x++)
-        for (int y = 0; y < 4; y++) {
-            int i = x * 4 + y;
-            int v = base + t[(bits >> (45 - 3 * i)) & 7] * mult;
-            out[(y * 4 + x) * 4 + 3] = u8(v < 0 ? 0 : v > 255 ? 255 : v);
-        }
-}
-
-// rgba: 16-byte EAC+ETC2 blocks; otherwise 8-byte ETC2 (or ETC1) color blocks.
-std::vector<u8> decode_etc2(const u8* src, int w, int h, bool rgba) {
-    std::vector<u8> img(size_t(w) * h * 4);
-    int bw = (w + 3) / 4, bh = (h + 3) / 4, bsize = rgba ? 16 : 8;
-    u8 blk[64];
-    for (int by = 0; by < bh; by++)
-        for (int bx = 0; bx < bw; bx++) {
-            const u8* b = src + (size_t(by) * bw + bx) * bsize;
-            decode_etc2_color(b + (rgba ? 8 : 0), blk);
-            if (rgba) decode_eac_alpha(b, blk);
-            for (int y = 0; y < 4; y++)
-                for (int x = 0; x < 4; x++) {
-                    int px = bx * 4 + x, py = by * 4 + y;
-                    if (px < w && py < h) std::memcpy(&img[(size_t(py) * w + px) * 4], &blk[(y * 4 + x) * 4], 4);
-                }
-        }
-    return img;
-}
-
-// AMD/Qualcomm ATC (ATITC). Color block: c0 = method bit + RGB555, c1 = RGB565, 2-bit indices.
-void decode_atc_color(const u8* b, u8* out /* 16 x RGBA */) {
-    u32 c0 = b[0] | (b[1] << 8), c1 = b[2] | (b[3] << 8);
-    auto e5 = [](u32 v) { return int((v << 3) | (v >> 2)); };
-    auto e6 = [](u32 v) { return int((v << 2) | (v >> 4)); };
-    int col[4][3];
-    int a[3] = {e5((c0 >> 10) & 31), e5((c0 >> 5) & 31), e5(c0 & 31)};
-    int z[3] = {e5((c1 >> 11) & 31), e6((c1 >> 5) & 63), e5(c1 & 31)};
-    for (int k = 0; k < 3; k++) {
-        if (!(c0 & 0x8000)) {
-            col[0][k] = a[k];
-            col[1][k] = (5 * a[k] + 3 * z[k]) / 8;
-            col[2][k] = (3 * a[k] + 5 * z[k]) / 8;
-            col[3][k] = z[k];
-        } else {
-            col[0][k] = 0;
-            col[1][k] = std::max(0, a[k] - z[k] / 4);
-            col[2][k] = a[k];
-            col[3][k] = z[k];
-        }
-    }
-    u32 idx = b[4] | (b[5] << 8) | (b[6] << 16) | (u32(b[7]) << 24);
-    for (int i = 0; i < 16; i++) {
-        int s = (idx >> (2 * i)) & 3;
-        out[i * 4 + 0] = u8(col[s][0]);
-        out[i * 4 + 1] = u8(col[s][1]);
-        out[i * 4 + 2] = u8(col[s][2]);
-        out[i * 4 + 3] = 255;
-    }
-}
-
-// DXT5-style interpolated alpha block
-void decode_interp_alpha(const u8* b, u8* out) {
-    int a0 = b[0], a1 = b[1];
-    int pal[8] = {a0, a1};
-    if (a0 > a1)
-        for (int i = 1; i < 7; i++) pal[i + 1] = ((7 - i) * a0 + i * a1) / 7;
-    else {
-        for (int i = 1; i < 5; i++) pal[i + 1] = ((5 - i) * a0 + i * a1) / 5;
-        pal[6] = 0;
-        pal[7] = 255;
-    }
-    u64 bits = 0;
-    for (int i = 0; i < 6; i++) bits |= u64(b[2 + i]) << (8 * i);
-    for (int i = 0; i < 16; i++) out[i * 4 + 3] = u8(pal[(bits >> (3 * i)) & 7]);
-}
-
-constexpr GLenum k_ATC_RGB = 0x8C92, k_ATC_RGBA_EXPLICIT = 0x8C93, k_ATC_RGBA_INTERP = 0x87EE;
-
-std::vector<u8> decode_atc(GLenum fmt, const u8* src, int w, int h) {
-    std::vector<u8> img(size_t(w) * h * 4);
-    int bw = (w + 3) / 4, bh = (h + 3) / 4;
-    int bsize = fmt == k_ATC_RGB ? 8 : 16;
-    u8 blk[64];
-    for (int by = 0; by < bh; by++)
-        for (int bx = 0; bx < bw; bx++) {
-            const u8* b = src + (size_t(by) * bw + bx) * bsize;
-            decode_atc_color(b + (bsize - 8), blk);
-            if (fmt == k_ATC_RGBA_EXPLICIT)
-                for (int i = 0; i < 16; i++) blk[i * 4 + 3] = u8(((b[i / 2] >> ((i & 1) * 4)) & 15) * 17);
-            else if (fmt == k_ATC_RGBA_INTERP)
-                decode_interp_alpha(b, blk);
-            for (int y = 0; y < 4; y++)
-                for (int x = 0; x < 4; x++) {
-                    int px = bx * 4 + x, py = by * 4 + y;
-                    if (px < w && py < h) std::memcpy(&img[(size_t(py) * w + px) * 4], &blk[(y * 4 + x) * 4], 4);
-                }
-        }
-    return img;
-}
-
 // GLES1 core paletted textures; returns RGBA8 for every mip level packed in the blob.
 std::vector<std::vector<u8>> decode_palette(GLenum fmt, const u8* src, int w, int h, int levels) {
     int idx_bits = fmt <= 0x8B94 ? 4 : 8;
@@ -572,7 +377,23 @@ void gles_init_host() {
 }
 
 std::string g_dump_dir;  // debug: dump compressed texture payloads here
-bool g_real_atc = false;  // decode ATC-labelled textures as real ATC (pristine APK)
+bool g_real_atc = false;   // what an ATC-labelled texture is taken for when its data does not tell (unmodified APK: ATC)
+bool g_force_atc = false;  // decode them all as real ATC
+
+// Is this ATC-labelled image of the bound texture real ATC? The fan-fixed APK re-encoded its ATC textures as
+// ETC2 (same block sizes) and kept the label, and players mix APKs and data folders, so the data itself
+// decides. Its smaller mip levels follow the first image; a picture too plain to tell follows the ones before.
+static bool real_atc(GLenum fmt, const u8* data, GLint level, int w, int h) {
+    if (g_force_atc) return true;
+    bool& atc = g_tex[g_bound_tex[g_active_unit]].atc;
+    if (level > 0) return atc;
+    static int seen = 0;
+    if (const int guess = texcodec::guess_atc(fmt, data, w, h)) {
+        if (!seen) LOGI("textures: the ones labelled ATC are %s", guess > 0 ? "real ATC" : "ETC2 (fan-fixed data)");
+        seen = guess;
+    }
+    return atc = seen ? seen > 0 : g_real_atc;
+}
 
 // The game renders into the window's default framebuffer (0); the frontend may substitute
 // its own render target, which guest binds of FBO 0 are redirected to.
@@ -776,7 +597,12 @@ const unsigned char kFont5x7[95 * 5] = {
 0x00,0x00,0x77,0x00,0x00, 0x00,0x41,0x36,0x08,0x00, 0x02,0x01,0x02,0x04,0x02};
 }  // namespace
 
-void overlay_rect(float x, float y, float w, float h, unsigned rgba) { g_overlay_rects.push_back({x, y, w, h, rgba}); }
+float g_overlay_alpha = 1;
+void overlay_alpha(float a) { g_overlay_alpha = std::clamp(a, 0.0f, 1.0f); }
+void overlay_rect(float x, float y, float w, float h, unsigned rgba) {
+    if (g_overlay_alpha < 1) rgba = (rgba & ~255u) | unsigned(float(rgba & 255u) * g_overlay_alpha + 0.5f);
+    g_overlay_rects.push_back({x, y, w, h, rgba});
+}
 
 float overlay_text(float x, float y, float px, const char* text, unsigned rgba) {
     float x0 = x;
@@ -786,8 +612,25 @@ float overlay_text(float x, float y, float px, const char* text, unsigned rgba) 
             for (int col = 0; col < 5; col++) {
                 unsigned bits = kFont5x7[(c - 32) * 5 + col];
                 for (int row = 0; row < 8; row++)
-                    if (bits & (1u << row)) g_overlay_rects.push_back({x + col * px, y + row * px, px, px, rgba});
+                    if (bits & (1u << row)) overlay_rect(x + col * px, y + row * px, px, px, rgba);
             }
+        if (c == 0xEE && p[1] && p[2]) {  // a controller button's picture (UTF-8, U+E000 and up), taller than the letters
+            const unsigned ch = 0xE000u | unsigned(p[1] & 63) << 6 | unsigned(p[2] & 63);
+            const int height = int(std::lround(14 * px));
+            int w = 0;
+            std::vector<u8> alpha;
+            if (pad_icons::picture(ch, height, w, alpha)) {
+                for (int row = 0; x > -1000 && row < height; row++)
+                    for (int col = 0, end; col < w; col = end) {  // runs of nearly the same opacity
+                        const unsigned a = alpha[size_t(row * w + col)] / 32u;
+                        for (end = col + 1; end < w && alpha[size_t(row * w + end)] / 32u == a;) end++;
+                        if (a) overlay_rect(x + float(col), y - 3.5f * px + float(row), float(end - col), 1, (rgba & ~255u) | (rgba & 255u) * a / 7);
+                    }
+                x += float(w) + px;
+            }
+            p += 2;
+            continue;
+        }
         x += 6 * px;
     }
     return x - x0;
@@ -796,6 +639,7 @@ float overlay_text(float x, float y, float px, const char* text, unsigned rgba) 
 void overlay_line(float x0, float y0, float x1, float y1, unsigned rgba) { g_overlay.push_back({x0, y0, x1, y1, rgba}); }
 
 void overlay_draw() {
+    g_overlay_alpha = 1;
     if (g_overlay.empty() && g_overlay_rects.empty()) return;
     glPushAttrib(GL_ALL_ATTRIB_BITS);
     glPushClientAttrib(GL_CLIENT_ALL_ATTRIB_BITS);
@@ -865,6 +709,23 @@ void present_end(int ww, int wh) {
     glPopAttrib();
 }
 
+// Waits until at most two frames are still on their way to the graphics card. At several hundred frames per
+// second the driver otherwise collects them faster than they are drawn, until it runs out and resets.
+void present_pace() {
+    static auto fence = reinterpret_cast<PFNGLFENCESYNCPROC>(SDL_GL_GetProcAddress("glFenceSync"));
+    static auto wait = reinterpret_cast<PFNGLCLIENTWAITSYNCPROC>(SDL_GL_GetProcAddress("glClientWaitSync"));
+    static auto del = reinterpret_cast<PFNGLDELETESYNCPROC>(SDL_GL_GetProcAddress("glDeleteSync"));
+    static GLsync ring[2] = {};
+    static int at = 0;
+    if (!fence || !wait || !del) return;
+    if (ring[at]) {
+        wait(ring[at], GL_SYNC_FLUSH_COMMANDS_BIT, 100000000);  // (at most 0.1 s)
+        del(ring[at]);
+    }
+    ring[at] = fence(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    at ^= 1;
+}
+
 bool present_map(int ww, int wh, float wx, float wy, float& gx, float& gy) {
     int x, y, w, h;
     letterbox(ww, wh, x, y, w, h);
@@ -884,12 +745,18 @@ void present_read(int w, int h, void* rgba) {
 
 // Uploads one decoded RGBA level of the bound texture. Level 0 is shown to the texture pack first: if it
 // has a replacement, that goes up instead (with mipmaps of its own) and the game's further levels of this
-// texture are dropped.
-void upload_rgba(GLenum target, GLint level, int w, int h, const u8* px) {
+// texture are dropped. raw: the image as the game has it, which HD packs go by.
+void upload_rgba(GLenum target, GLint level, int w, int h, const u8* px, const u8* raw, size_t raw_size) {
     const GLuint tex = g_bound_tex[g_active_unit];
     TexInfo& ti = g_tex[tex];
     if (level <= 0 && target == GL_TEXTURE_2D) {
         const texpack::Image* rep = texpack::on_upload(tex, px, w, h);
+        texpack::Image hd;  // (not kept: a pack of these has gigabytes)
+        if (!rep) {
+            static GLint most = 0;
+            if (!most) glGetIntegerv(GL_MAX_TEXTURE_SIZE, &most);
+            if (texpack::hd_image(raw, raw_size, most, hd)) rep = &hd;
+        }
         if (rep) render::texture_pixels(tex, rep->px.data(), rep->w, rep->h);
         else render::texture_pixels(tex, px, w, h);
         ti.replaced = rep != nullptr;
@@ -1223,6 +1090,7 @@ void register_gles() {
     });
     reg("glTexEnvi", [](Ctx& c) {
         if (c.arg(1) == GL_TEXTURE_ENV_MODE) render::tex_env_mode(g_active_unit, c.arg(2));
+        else if (c.arg(1) == GL_SRC1_RGB) render::tex_env_source(g_active_unit, c.arg(2));
         glTexEnvi(c.arg(0), c.arg(1), GLint(c.arg(2)));
     });
     reg("glTexEnvfv", [](Ctx& c) {
@@ -1240,6 +1108,7 @@ void register_gles() {
             glTexEnvf(c.arg(0), p, fx(c.arg(2)));
         else {
             if (p == GL_TEXTURE_ENV_MODE) render::tex_env_mode(g_active_unit, c.arg(2));
+            else if (p == GL_SRC1_RGB) render::tex_env_source(g_active_unit, c.arg(2));
             glTexEnvi(c.arg(0), p, GLint(c.arg(2)));
         }
     });
@@ -1301,6 +1170,7 @@ void register_gles() {
             auto& t = g_tex[g_bound_tex[g_active_unit]];
             t.w = w;
             t.h = h;
+            t.scale = 1;
         }
         if (ifmt == k_RGB565_OES) ifmt = GL_RGB;
         if (level == 0) render::texture_format(g_bound_tex[g_active_unit], fmt);
@@ -1310,8 +1180,7 @@ void register_gles() {
         if (target == GL_TEXTURE_2D && type == GL_UNSIGNED_BYTE && (fmt == GL_RGBA || fmt == GL_RGB) && c.arg(8) && w >= 8 && h >= 8) {
             const u8* src = static_cast<const u8*>(hp(c.arg(8)));
             if (fmt == GL_RGBA) {
-                std::vector<u8> tight;
-                upload_rgba(target, level, w, h, src);
+                upload_rgba(target, level, w, h, src, src, size_t(w) * size_t(h) * 4);
             } else {
                 std::vector<u8> rgba(size_t(w) * size_t(h) * 4);
                 const size_t row = (size_t(w) * 3 + 3) & ~size_t(3);  // (rows are 4-byte aligned by default)
@@ -1327,7 +1196,7 @@ void register_gles() {
                 GLint old = 4;
                 glGetIntegerv(GL_UNPACK_ALIGNMENT, &old);
                 glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-                upload_rgba(target, level, w, h, rgba.data());
+                upload_rgba(target, level, w, h, rgba.data(), src, stride * size_t(h));
                 glPixelStorei(GL_UNPACK_ALIGNMENT, old);
             }
             return;
@@ -1336,6 +1205,26 @@ void register_gles() {
     });
     reg("glTexSubImage2D", [](Ctx& c) {
         render::texture_level(g_bound_tex[g_active_unit], GLint(c.arg(1)));
+        // a page of the game's letters with controller buttons among them (pad_icons)
+        if (TexInfo& t = g_tex[g_bound_tex[g_active_unit]]; c.arg(6) == GL_ALPHA && c.arg(1) == 0 && t.w == t.h && c.arg(2) == 0 && int(c.arg(4)) == t.w && c.arg(8)) {
+            const int y = int(c.arg(3)), h = int(c.arg(5)), size = t.w;
+            const u32 page = c.arg(8) - u32(y * size);
+            const int scale = pad_icons::page_scale(page, size), n = size * scale;
+            if (scale != 1 || t.scale != 1) {
+                const bool all = scale != t.scale;  // (else the rows, and what their smoothing reaches)
+                const int y0 = all ? 0 : std::max(0, (y - 1) * scale), y1 = all ? n : std::min(n, (y + h + 1) * scale);
+                const std::vector<u8> px = pad_icons::sharp_rows(page, size, scale, y0, y1);
+                GLint align = 4;
+                glGetIntegerv(GL_UNPACK_ALIGNMENT, &align);
+                glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+                if (all) glTexImage2D(GL_TEXTURE_2D, 0, GL_ALPHA, n, n, 0, GL_ALPHA, GL_UNSIGNED_BYTE, px.data());
+                else glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y0, n, y1 - y0, GL_ALPHA, GL_UNSIGNED_BYTE, px.data());
+                glPixelStorei(GL_UNPACK_ALIGNMENT, align);
+                t.scale = scale;
+                return;
+            }
+        }
+        if (g_tex[g_bound_tex[g_active_unit]].replaced) return warn_once("a texture that a pack replaces is changed by the game: the pack's stays");
         glTexSubImage2D(c.arg(0), GLint(c.arg(1)), GLint(c.arg(2)), GLint(c.arg(3)), GLsizei(c.arg(4)),
                         GLsizei(c.arg(5)), c.arg(6), c.arg(7), hp(c.arg(8)));
     });
@@ -1362,27 +1251,31 @@ void register_gles() {
         if (level <= 0) render::texture_format(g_bound_tex[g_active_unit], GL_RGBA);  // every compressed path decodes to RGBA
         render::texture_level(g_bound_tex[g_active_unit], level < 0 ? 0 : level);
         if (level < 0) render::texture_game_mipmaps(g_bound_tex[g_active_unit]);  // paletted: -level extra mip levels
-        if (fmt == k_ATC_RGB || fmt == k_ATC_RGBA_EXPLICIT || fmt == k_ATC_RGBA_INTERP) {
-            // The fan-fixed APK re-encoded its ATC textures as ETC2 (same block sizes) but the game still
-            // labels them ATC. A pristine APK has real ATC data: --atc-textures selects that decoder.
-            auto img = g_real_atc ? decode_atc(fmt, data, w, h) : decode_etc2(data, w, h, fmt != k_ATC_RGB);
-            upload_rgba(target, level, w, h, img.data());
-            return;
-        }
-        if (fmt == 0x9274 || fmt == 0x9278) {  // genuine ETC2 RGB8 / RGBA8_EAC
-            auto img = decode_etc2(data, w, h, fmt == 0x9278);
-            upload_rgba(target, level, w, h, img.data());
-            return;
-        }
-        if (fmt == k_ETC1_RGB8_OES) {
-            auto img = decode_etc2(data, w, h, false);
-            upload_rgba(target, level, w, h, img.data());
+        if (const size_t need = texcodec::data_size(fmt, w, h)) {
+            char what[80];
+            std::snprintf(what, sizeof what, "compressed texture format 0x%x (%dx%d)", fmt, w, h);
+            const u8* raw = data;
+            std::vector<u8> whole;
+            if (size_t have = size_t(std::max(size, 0)); have < need) {
+                // The game counts whole texels, not blocks, so its smallest mip levels come out short (8x2 has
+                // one block of two): the last block it did give stands in for the rest.
+                const size_t block = texcodec::block_size(fmt);
+                have -= have % block;
+                if (!have) return warn_once(std::string(what) + ": no data, skipped");
+                if (level <= 0 && w >= 8 && h >= 8) warn_once(std::string(what) + ": not all of its data is there");
+                whole.assign(data, data + have);
+                while (whole.size() < need) whole.push_back(whole[whole.size() - block]);
+                data = whole.data();
+            }
+            auto img = texcodec::decode(fmt, data, w, h, texcodec::atc_label(fmt) && real_atc(fmt, data, level, w, h));
+            if (img.empty()) return warn_once(std::string(what) + ": cannot be decoded, skipped");
+            upload_rgba(target, level, w, h, img.data(), raw, size_t(std::max(size, 0)));
             return;
         }
         if (fmt >= k_PALETTE4_RGB8_OES && fmt <= k_PALETTE8_RGB5_A1_OES) {
             int levels = level < 0 ? 1 - level : 1;
             auto imgs = decode_palette(fmt, data, w, h, levels);
-            for (int l = 0; l < levels; l++) upload_rgba(target, l, std::max(1, w >> l), std::max(1, h >> l), imgs[l].data());
+            for (int l = 0; l < levels; l++) upload_rgba(target, l, std::max(1, w >> l), std::max(1, h >> l), imgs[l].data(), data, size_t(std::max(size, 0)));
             return;
         }
         char b[64];

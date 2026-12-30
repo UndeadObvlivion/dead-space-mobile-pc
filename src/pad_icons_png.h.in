@@ -1,0 +1,3 @@
+// Generated from src/pad_icons.png
+#pragma once
+inline constexpr unsigned char kPadIconsPng[] = {@PAD_ICONS_BYTES@};

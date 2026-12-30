@@ -124,6 +124,7 @@ int bloom();
 int sharpen();  // debug: draw depth-test-off (HUD) draws flat magenta
 void tex_env_mode(int unit, GLenum mode);
 void tex_env_color(int unit, const float* rgba);
+void tex_env_source(int unit, GLenum source);  // GL_SRC1_RGB of GL_COMBINE
 void blend_func(GLenum src, GLenum dst);
 void depth_func(GLenum f);
 void depth_mask(bool on);

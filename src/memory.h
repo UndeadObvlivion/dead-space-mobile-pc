@@ -38,6 +38,7 @@ extern std::array<u8*, (1u << 20)>* g_page_table;
 
 bool init();
 void commit(u32 addr, u32 size);
+void decommit(u32 addr, u32 size);
 bool is_mapped(u32 addr);
 
 inline u8* host(u32 addr) { return g_base + addr; }

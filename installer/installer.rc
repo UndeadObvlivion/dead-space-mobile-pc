@@ -26,4 +26,6 @@ BEGIN
     END
 END
 
+1 ICON "../src/deadspace.ico"
+
 1 24 "installer.manifest"

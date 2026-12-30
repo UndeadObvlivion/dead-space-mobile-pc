@@ -57,7 +57,7 @@ void commit(u32 addr, u32 size) {
     for (u64 a = start; a < end; a += PAGE_SIZE) (*g_page_table)[a >> PAGE_BITS] = g_base + a;
 }
 
-static void decommit(u32 addr, u32 size) {
+void decommit(u32 addr, u32 size) {
     std::lock_guard lk(g_commit_lock);
     for (u64 a = addr; a < u64(addr) + size; a += PAGE_SIZE) (*g_page_table)[a >> PAGE_BITS] = nullptr;
 #ifdef _WIN32

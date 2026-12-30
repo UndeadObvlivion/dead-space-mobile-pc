@@ -3,6 +3,7 @@
 #include <SDL.h>
 #include <zlib.h>
 #include <SDL_opengl.h>
+#include <SDL_syswm.h>
 
 #include <atomic>
 #include <cstring>
@@ -16,18 +17,28 @@
 #endif
 
 #include "apk.h"
+#include "app_icon.h"
 #include "config.h"
 #include "crash.h"
+#include "safe_file.h"
 #include "settings.h"
 #include "texpack.h"
 #include "cpu.h"
 #include "elf_loader.h"
+#include "game_fixes.h"
+#include "physics_fixes.h"
 #include "game_patches.h"
+#include "guard.h"
+#include "kinesis.h"
+#include "pad_icons.h"
+#include "ripper.h"
 #include "console.h"
 #include "devmode.h"
 #include "input.h"
 #include "lights.h"
 #include "menu_nav.h"
+#include "menu_screens.h"
+#include "new_game.h"
 #include "sound.h"
 #include "updater.h"
 #include "version.h"
@@ -204,8 +215,8 @@ int main(int argc, char** argv) {
     int fps_arg = -1;  // --fps N overrides the Frame Rate Limit setting
     u64 exit_frame = 0, gl_trace_frame = 0;
     bool res_set = false;
-    int msaa_arg = -1;
-    bool crash_test = false;
+    int msaa_arg = -1, fullscreen_arg = -1;
+    bool crash_test = false, guard_heap = false;
     bool dump_png = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -218,7 +229,8 @@ int main(int argc, char** argv) {
         else if (a == "--log") logfile = next();
         else if (a == "--width") g_config.screen_w = std::stoi(next()), res_set = true;
         else if (a == "--height") g_config.screen_h = std::stoi(next()), res_set = true;
-        else if (a == "--fullscreen") g_config.fullscreen = true;
+        else if (a == "--fullscreen") fullscreen_arg = 1;
+        else if (a == "--windowed") fullscreen_arg = 0;
         else if (a == "--verbose" || a == "-v") logging::g_verbose = true;
         else if (a == "--fps") fps_arg = std::stoi(next());
         else if (a == "--msaa") msaa_arg = std::stoi(next());
@@ -233,6 +245,7 @@ int main(int argc, char** argv) {
         }
         else if (a == "--crash-test") crash_test = true;
         else if (a == "--dev") dev_dir = next();  // debug: take commands from DIR/cmd.txt
+        else if (a == "--guard-heap") guard_heap = true;  // debug (guard.h)
         else if (a == "--give-weapons") input::set_give_weapons(true);
         else if (a == "--update-url") update_url = next();  // debug, with --dev: look for a new version at this address
         else if (a == "--input") {
@@ -250,7 +263,7 @@ int main(int argc, char** argv) {
         }
         else if (a == "--dump-textures") hle::g_dump_dir = next();
         else if (a == "--gltrace") gl_trace_frame = std::stoull(next());  // debug: log that frame's GL calls
-        else if (a == "--atc-textures") hle::g_real_atc = true;
+        else if (a == "--atc-textures") hle::g_force_atc = true;
         else if (a == "--dump-textures-png") dump_png = true;  // write every texture the game loads to mods/textures/_dump
         else if (a == "--exit-frame") exit_frame = std::stoull(next());
         else if (a == "--shots") {  // comma separated frame numbers to capture
@@ -305,7 +318,7 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
-    {  // (left by the importer when the APK was an unmodified one; --atc-textures forces it)
+    {  // (left by the importer when the APK was an unmodified one)
         std::error_code ec;
         if (fs::exists(gamedata + "/atc_textures", ec)) hle::g_real_atc = true;
     }
@@ -322,11 +335,24 @@ int main(int argc, char** argv) {
                                  nullptr);
         return 1;
     }
+    // (without some of the data the game aborts a second after the start, with nothing to tell the player why)
+    if (const std::string missing = apk::missing_data(assets); !missing.empty()) {
+        LOGE("game data is missing in %s/published: %s", assets.c_str(), missing.c_str());
+        const std::string text = "Some of the game's files are missing, so the game cannot start.\n\nMissing or empty in " + assets +
+                                 "/published:\n" + missing +
+                                 "\n\nCopy these folders there from your Dead Space data, or run the installer again with an APK that has "
+                                 "the game data inside.";
+        if (dev_dir.empty()) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dead Space", text.c_str(), nullptr);
+        return 1;
+    }
     hle::g_assets_dir = assets;
     hle::g_data_dir = data;
     fs::create_directories(data);
     settings::load(data + "/port_settings.ini");
-    texpack::init(base, settings::get_int("texture_packs", 1) != 0, dump_png || settings::get_int("texture_dump", 0) != 0);
+    // (test runs stay in a window)
+    g_config.fullscreen = fullscreen_arg >= 0 ? fullscreen_arg == 1 : dev_dir.empty() && settings::get_int("fullscreen", 1) != 0;
+    safe_file::recover_saves(data + "/data/data/com.ea.deadspace/files/var");
+    texpack::init(base, gamedata, settings::get_int("texture_packs", 1) != 0, dump_png || settings::get_int("texture_dump", 0) != 0);
     if (msaa_arg >= 0) settings::set_int("msaa", msaa_arg);
     LOGI("version " PORT_VERSION);
     LOGI("assets: %s", assets.c_str());
@@ -342,9 +368,11 @@ int main(int argc, char** argv) {
     // PlayStation controllers: full feature mode, so the light bar can be set over Bluetooth as well as USB
     SDL_SetHint("SDL_JOYSTICK_HIDAPI_PS4_RUMBLE", "1");
     SDL_SetHint("SDL_JOYSTICK_HIDAPI_PS5_RUMBLE", "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_STEAM, "1");  // the Steam Controller without Steam (off in SDL by default)
     if (!dev_dir.empty()) {  // test runs: silent, and the window never takes the focus from the desktop
         SDL_SetHint("SDL_AUDIODRIVER", "dummy");
         SDL_SetHint("SDL_WINDOW_NO_ACTIVATION_WHEN_SHOWN", "1");
+        SDL_SetHint("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");  // (fakepad)
     }
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0) {
         LOGE("SDL_Init: %s", SDL_GetError());
@@ -388,6 +416,18 @@ int main(int argc, char** argv) {
         LOGE("SDL_CreateWindow: %s", SDL_GetError());
         return 1;
     }
+#ifdef _WIN32
+    if (const std::string ico = app_icon::make(gamedata, assets); !ico.empty()) {  // title bar and taskbar
+        SDL_SysWMinfo wm;
+        SDL_VERSION(&wm.version);
+        if (SDL_GetWindowWMInfo(win, &wm))
+            for (const bool big : {false, true}) {
+                const HANDLE h = LoadImageW(nullptr, fs::path(ico).c_str(), IMAGE_ICON, GetSystemMetrics(big ? SM_CXICON : SM_CXSMICON),
+                                            GetSystemMetrics(big ? SM_CYICON : SM_CYSMICON), LR_LOADFROMFILE);
+                if (h) SendMessageW(wm.info.win.window, WM_SETICON, big ? ICON_BIG : ICON_SMALL, reinterpret_cast<LPARAM>(h));
+            }
+    }
+#endif
     SDL_GLContext gl = SDL_GL_CreateContext(win);
     if (!gl) {
         LOGE("SDL_GL_CreateContext: %s", SDL_GetError());
@@ -398,31 +438,30 @@ int main(int argc, char** argv) {
     // the game always sees a fixed "device screen"; the frontend scales it to the window
     hle::present_init(g_config.screen_w, g_config.screen_h, settings::get_int("msaa", 4));
     if (render::init()) {
-        render::set_enabled(settings::get_string("renderer", "legacy") == "native");
-        render::set_anisotropy(settings::get_int("anisotropy", 16));
         render::set_reversed_z(settings::get_int("reversed_depth", 1) != 0);
-        render::set_bloom(settings::get_int("bloom", 1));
-        render::set_sharpen(settings::get_int("sharpen", 1));
-        render::set_ao(settings::get_int("ambient_occlusion", 1));
-        render::set_lights(settings::get_int("dynamic_lights", 2));
-        render::set_specular(settings::get_int("specular", 2));
-        render::set_shadows(settings::get_int("shadows", 2));
-        render::set_light_shadows(settings::get_int("light_shadows", 1) != 0);
-        render::set_vignette(settings::get_int("vignette", 1) != 0);
-        render::set_env_light(settings::get_int("light_contrast", 2));
+        render::set_enabled(settings::get_string("renderer", "legacy") == "native");
     }
     else LOGW("native renderer unavailable; using the legacy path");
+    patches::apply_settings();
 
     if (!mem::init() || !cpu::init()) return 1;
     hle::register_all();
     jni::init();
     if (!elf::load(lib, mem::ELF_BASE, elf::g_game, hle::resolve)) return 1;
 
+    if (guard_heap) guard::install();
+    pad_icons::install();
+    fixes::install();
+    physics_fixes::install();
+    kinesis::install();
+    ripper::install();
     patches::install();
     input::install();
     lights::install();
     console::install();
     menu_nav::install();
+    new_game::install();
+    menu_screens::install();
     sound::install();
     LOGI("running %zu static constructors", elf::g_game.init_array.size());
     elf::run_init_array(elf::g_game);
@@ -469,6 +508,8 @@ int main(int argc, char** argv) {
     u64 frames = 0;
     menu_nav::set_tap([&](float x, float y) { g_taps.push_back({frames + 1, x, y, 4, 0, 0}); });
     menu_nav::set_quit([] { input::press_back(); });
+    menu_nav::set_changelog([] { menu_screens::open(menu_screens::CHANGELOG); });
+    menu_nav::set_chapters([] { menu_screens::open(menu_screens::CHAPTERS); });
     if (!dev_dir.empty()) {
         dev::Host host;
         host.tap = [&](float x, float y, int hold) { g_taps.push_back({frames + 1, x, y, hold, 0, 0}); };
@@ -496,7 +537,6 @@ int main(int argc, char** argv) {
             gx = gy = -1;
             if (e.type == SDL_MOUSEMOTION) to_game(e.motion.x, e.motion.y, gx, gy);
             else if (e.type == SDL_MOUSEBUTTONDOWN) to_game(e.button.x, e.button.y, gx, gy);
-            if (updater::event(e, gx, gy)) continue;
             if (console::event(e)) continue;
             // loading screen "press any key to continue": any key or mouse button taps where the game waits for
             // one; the left / right arrow keys swipe through its hints
@@ -514,7 +554,13 @@ int main(int argc, char** argv) {
             if (e.type == SDL_MOUSEWHEEL && patches::options_open()) {  // scrolls an options page
                 patches::options_wheel(e.wheel.y);
                 continue;
-            }  // scrolls an options page
+            }
+            if (e.type == SDL_MOUSEWHEEL && !input::controls_active()) {  // ... or any other list
+                int mx, my;
+                SDL_GetMouseState(&mx, &my);
+                to_game(mx, my, gx, gy);
+                if (menu_nav::wheel(float(e.wheel.y), gx, gy)) continue;
+            }
             if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) menu_nav::hide();
             if (input::event(e, win)) continue;
             if (menu_nav::event(e, input::controls_active())) continue;
@@ -550,6 +596,7 @@ int main(int argc, char** argv) {
                     (e.key.keysym.sym == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT))) {
                     bool fs_now = SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN_DESKTOP;
                     SDL_SetWindowFullscreen(win, fs_now ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+                    settings::set_int("fullscreen", fs_now ? 0 : 1);
                 }
                 break;
             default: break;
@@ -582,23 +629,17 @@ int main(int argc, char** argv) {
         render::end_frame();
         if (gl_trace_frame && frames + 1 == gl_trace_frame) cpu::set_gl_trace(false);
         // skipping a cinematic: run extra game frames per displayed frame, without vsync
-        static bool ff_vsync_off = false;
-        if (input::fast_forwarding()) {
-            if (!ff_vsync_off) SDL_GL_SetSwapInterval(0), ff_vsync_off = true;
+        const bool skipping = input::fast_forwarding(), hurry = skipping || dev::turbo();
+        if (skipping) {
             for (int i = 0; i < 7 && input::fast_forwarding(); i++) {
                 input::frame(win);
                 render::begin_frame();
                 native(kRenderer, "NativeOnDrawFrame", "()V", renderer);
                 render::end_frame();
             }
-        } else if (ff_vsync_off) {
-            SDL_GL_SetSwapInterval(settings::get_int("vsync", 1) ? 1 : 0);
-            ff_vsync_off = false;
         }
         // dev "turbo N": N extra game frames per displayed frame, no frame limit (quick starts, long waits)
-        static bool turbo_vsync_off = false;
         if (int turbo = dev::turbo()) {
-            if (!turbo_vsync_off) SDL_GL_SetSwapInterval(0), turbo_vsync_off = true;
             for (int i = 0; i < turbo && dev::turbo(); i++) {
                 menu_nav::frame(true);  // (keeps its list of live buttons per game frame; draws nothing)
                 input::frame(win);
@@ -606,9 +647,6 @@ int main(int argc, char** argv) {
                 native(kRenderer, "NativeOnDrawFrame", "()V", renderer);
                 render::end_frame();
             }
-        } else if (turbo_vsync_off) {
-            SDL_GL_SetSwapInterval(settings::get_int("vsync", 1) ? 1 : 0);
-            turbo_vsync_off = false;
         }
         if (int grab = input::grab()) {
             // grabbed: the button prompt, in place of the game's swipe / tap instructions
@@ -617,7 +655,7 @@ int main(int argc, char** argv) {
             bool mash = grab == 5 || grab == 100;
             bool waiting = grab == 1 || grab == 5 || grab == 7 || grab == 100;
             if (waiting) {
-                std::string txt = std::string(mash ? "TAP  [ " : "PRESS  [ ") + key + " ]";
+                std::string txt = std::string(mash ? "TAP  " : "PRESS  ") + (key[0] & 0x80 ? key : "[ " + key + " ]");
                 float px = g_config.screen_h / 180.0f;
                 float w = hle::overlay_text(-10000, -10000, px, txt.c_str(), 0), x = (g_config.screen_w - w) * 0.5f, y = g_config.screen_h * 0.72f;
                 bool on = !mash || (SDL_GetTicks() / 120) % 2 == 0;  // a tapping prompt blinks
@@ -647,7 +685,9 @@ int main(int argc, char** argv) {
         }
         console::draw(g_config.screen_w, g_config.screen_h);
         menu_nav::frame(input::controls_active());
-        if (updater::frame(g_config.screen_w, g_config.screen_h, input::controls_active())) g_quit = true;
+        new_game::frame();
+        menu_screens::frame();
+        if (updater::frame()) g_quit = true;
         hle::overlay_draw();  // debug overlays queued during the game frame
         ++frames;
         for (u64 f : shot_frames)
@@ -658,21 +698,42 @@ int main(int argc, char** argv) {
             }
         patches::frame();
         hle::present_end(win_w, win_h);
+        const int fps_limit = fps_arg >= 0 ? fps_arg : settings::get_int("fps_limit", 60);  // 0 = unlimited
+        // V-Sync and the limit together: two clocks that are never quite the same made a frame come late every
+        // few seconds. Where the limit is the screen's rate, or half or a third of it (or above it), V-Sync alone
+        // sets the pace, every 1st, 2nd or 3rd refresh, and the limiter, a little higher, only catches a
+        // driver that ignores it.
+        static int refresh = 0, interval = -1;
+        if (frames % 120 == 1) {
+            SDL_DisplayMode dm{};
+            const int display = SDL_GetWindowDisplayIndex(win);
+            refresh = display >= 0 && SDL_GetCurrentDisplayMode(display, &dm) == 0 ? dm.refresh_rate : 0;
+        }
+        const bool vsync = settings::get_int("vsync", 1) && !hurry;
+        int every = 1;
+        bool vsync_paces = false;
+        if (vsync && refresh > 0 && fps_limit > 0) {
+            const float ratio = float(refresh) / float(fps_limit);
+            const int n = std::max(1, int(ratio + 0.5f));
+            if (n <= 4 && (ratio < 1 || std::fabs(ratio - float(n)) < 0.03f)) every = n, vsync_paces = true;
+        }
+        if (const int want = vsync ? every : 0; want != interval) SDL_GL_SetSwapInterval(interval = want);
         SDL_GL_SwapWindow(win);
-        if (frames % 600 == 0) LOGI("frame %llu", (unsigned long long)frames);
+        hle::present_pace();
+        if (frames % 600 == 0) LOGD("frame %llu", (unsigned long long)frames);
         if (exit_frame && frames >= exit_frame) g_quit = true;
 
-        const int fps_limit = fps_arg >= 0 ? fps_arg : settings::get_int("fps_limit", 60);  // 0 = unlimited
         if (fps_limit > 0 && !input::fast_forwarding() && !dev::turbo()) {  // the game was built for phone frame rates
             static u64 next_tick = SDL_GetPerformanceCounter();
             const u64 freq = SDL_GetPerformanceFrequency();
-            next_tick += freq / u64(fps_limit);
+            const u64 period = vsync_paces ? freq * 100 / u64(fps_limit * 103) : freq / u64(fps_limit);
+            next_tick += period;
             u64 now = SDL_GetPerformanceCounter();
             if (now < next_tick) {
                 u64 ms = (next_tick - now) * 1000 / freq;
                 if (ms > 1) SDL_Delay(u32(ms - 1));
                 while (SDL_GetPerformanceCounter() < next_tick) {}
-            } else if (now - next_tick > freq / u64(fps_limit)) {
+            } else if (now - next_tick > period) {
                 next_tick = now;  // more than a frame behind: resync instead of running fast to catch up
             }
         }

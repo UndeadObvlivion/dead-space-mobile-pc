@@ -14,6 +14,9 @@ std::shared_ptr<const std::vector<u8>> asset(const std::string& path);
 // Installs code hooks into the loaded game library.
 void install();
 
+// Puts the graphics and sound settings of port_settings.ini into effect.
+void apply_settings();
+
 // Called once per frame on the render thread.
 void frame();
 
@@ -21,6 +24,7 @@ void frame();
 // False if no options window is open or it is already at that end.
 bool options_page(int dir);
 bool options_open();  // an options window is on screen
+bool options_closing();  // ... and is fading out
 bool loading_wait();  // the loading screen that waits for a tap is up
 bool options_wheel(int dy);  // scrolls a category page by rows (mouse wheel, keyboard); false if it did not move
 // A tap at game screen pixels: true (consumed) if it hit the page arrows in the options header.

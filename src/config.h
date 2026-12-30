@@ -8,7 +8,7 @@ struct Config {
     float dpi = 240.0f;
     std::string language = "en";
     std::string locale = "en_US";
-    bool fullscreen = false;
+    bool fullscreen = true;  // borderless; the setting "fullscreen", F11, --fullscreen or --windowed
 };
 
 extern Config g_config;

@@ -192,7 +192,10 @@ void smooth_fades(cpu::Ctx& c) {
 }
 
 void on_reg_fade(cpu::Ctx& c) {
-    if (c.reg(0) != g_fade_world) g_fade_nodes.clear(), g_fade_state.clear(), g_fog_data.clear(), g_fade_world = c.reg(0);
+    if (c.reg(0) != g_fade_world) {
+        g_fade_nodes.clear(), g_fade_state.clear(), g_fog_data.clear(), g_fade_world = c.reg(0);
+        LOGD("lights: level %08x", c.reg(0));
+    }
     if (c.reg(1)) g_fade_nodes.push_back(c.reg(1));
 }
 void on_reg_dir_flare(cpu::Ctx& c) { note_node(c.reg(0), c.reg(2), 0); }
@@ -600,6 +603,19 @@ int debug_show_nodes(float x, float z, float radius) {
             }
     }
     return n;
+}
+
+// The lists are kept per level, told apart by its address. The next level often gets the same address: with
+// the lists left standing, smooth_fades went on writing opacities into the deleted level's nodes, that is into
+// whatever had been put there since, and the game crashed some time later, at any place.
+void world_destroyed(unsigned world) {
+    if (world == g_fade_world) {
+        LOGD("lights: level %08x deleted, %zu fading nodes forgotten", world, g_fade_nodes.size());
+        g_fade_nodes.clear(), g_fade_state.clear(), g_fog_data.clear(), g_fade_world = 0;
+    }
+    if (world == g_nodes_world) g_nodes.clear(), g_nodes_world = 0;
+    if (world == g_fixtures_world) g_fixtures.clear(), g_fixtures_world = 0;
+    g_weapon_color.clear();
 }
 
 float lockdown_level() {

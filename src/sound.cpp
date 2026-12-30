@@ -1,6 +1,7 @@
 #include "sound.h"
 
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 #include "cpu.h"
@@ -27,6 +28,8 @@ constexpr size_t kMaxExtra = 8;
 
 u32 fn_is_playing = 0, fn_release = 0, fn_stop = 0;
 u32 g_manager = 0;
+u32 fn_volume = 0;
+float g_voice_volume = -1;
 std::vector<u32> g_extra;  // voices moved out of their slot
 unsigned g_kept = 0, g_lost = 0;
 
@@ -76,10 +79,28 @@ void on_play(cpu::Ctx& c) {
     mem::w32(m + kVoices + 4 * victim, 0);
 }
 
+// Speech (dialogue, audio logs, the suit's announcements) has a voice of its own, SoundManager +0x60 (its
+// voice +4), at the Sound FX level (+0x98). It gets its own level here: as it starts, and whenever either changes.
+constexpr u32 kSpeech = 0x60, kEffectsVolume = 0x98;
+u32 speech_level(u32 m) {
+    u32 bits = mem::r32(m + kEffectsVolume);
+    if (g_voice_volume >= 0) std::memcpy(&bits, &g_voice_volume, 4);
+    return bits;
+}
+void on_speech_start(cpu::Ctx& c) { c.set_reg(1, speech_level(c.reg(5))); }
+void update_speech(u32 m) {
+    static u32 last_level = 0, last_effects = 0;
+    const u32 level = speech_level(m), effects = mem::r32(m + kEffectsVolume), o = mem::r32(m + kSpeech);
+    if (level == last_level && effects == last_effects) return;
+    last_level = level, last_effects = effects;
+    if (const u32 voice = o ? mem::r32(o + 4) : 0) cpu::call(fn_volume, {voice, level});
+}
+
 // SoundManager::onUpdate(): release what has ended
 void on_update(cpu::Ctx& c) {
     const u32 self = c.reg(0);
     g_manager = self;
+    if (fn_volume) update_speech(self);
     for (size_t i = 0; i < g_extra.size();) {
         if (cpu::call(fn_is_playing, {g_extra[i], 0x3f800000}) & 0xff) {
             i++;
@@ -112,6 +133,14 @@ void on_unload(cpu::Ctx& c) {
 
 }  // namespace
 
+float effects_volume() {
+    const u32 bits = g_manager ? mem::r32(g_manager + kEffectsVolume) : 0x3f800000;
+    float v;
+    std::memcpy(&v, &bits, 4);
+    return v;
+}
+void set_voice_volume(float v) { g_voice_volume = v; }
+
 void install() {
     fn_is_playing = elf::find("_ZN11SoundEngine9IsPlayingEPN2EA5Audio4Core5VoiceEf");
     fn_release = elf::find("_ZN11SoundEngine12ReleaseVoiceEPN2EA5Audio4Core5VoiceE");
@@ -127,6 +156,16 @@ void install() {
         {"_ZN2im12SoundManager9playSoundERKN5eastl12basic_stringIwNS_20StringEASTLAllocatorEEERK9btVector3",
          "SoundManager::playSound", on_play},
     };
+    // playSound(), this exact build: where speech starts, the level is in r1. And with Sound FX at 0 it gives up
+    // before it knows what is to be played: speech must still be heard then.
+    const u32 play = elf::find("_ZN2im12SoundManager9playSoundERKN5eastl12basic_stringIwNS_20StringEASTLAllocatorEEERK9btVector3"),
+              start = play + 0x150, quiet = play + 0x60;
+    if (play && mem::r32(start) == 0xE28D400C && mem::r32(start + 4) == 0xE5930004 && mem::r32(quiet) == 0x0AFFFFEF &&
+        cpu::hook_entry(start, "SoundManager::playSound (speech)", on_speech_start)) {
+        mem::w32(quiet, 0xE1A00000);
+        fn_volume = elf::find("_ZN11SoundEngine9SetVolumeEPN2EA5Audio4Core5VoiceEf");
+    } else
+        LOGW("sound: speech has no volume of its own");
     // PreloadMusic() { reserved_slots = 2; ... }: MOV R2, #2 -> MOV R2, #0
     u32 preload = elf::find("_ZN2im12SoundManager12PreloadMusicEv");
     if (preload && mem::r32(preload + 8) == 0xE3A02002) mem::w32(preload + 8, 0xE3A02000);

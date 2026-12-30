@@ -8,7 +8,7 @@ OUT="${1:-release/DeadSpaceMobilePCPort-Setup.exe}"  # (another path: test build
 mkdir -p installer/payload release
 strip -o installer/payload/deadspace.exe build/deadspace.exe
 (cd installer && windres -I../src installer.rc -O coff -o payload/installer.res)
-g++ -std=c++20 -O2 -municode -mwindows -static -Isrc installer/installer.cpp src/apk.cpp installer/payload/installer.res \
+g++ -std=c++20 -O2 -municode -mwindows -static -Isrc installer/installer.cpp src/apk.cpp src/app_icon.cpp src/texture_codec.cpp installer/payload/installer.res \
     -o "$OUT" -lz -lcomctl32 -lcomdlg32 -lshell32 -lole32 -luuid -ladvapi32
 strip "$OUT"
 ls -la "$OUT" | awk '{print $5, $9}'
@@ -20,6 +20,7 @@ if [ -z "$1" ]; then
     mkdir -p "installer/payload/$Z"
     cp installer/payload/deadspace.exe installer/zip-readme.txt "installer/payload/$Z/"
     mv "installer/payload/$Z/zip-readme.txt" "installer/payload/$Z/README.txt"
+    sed 's/\r*$/\r/' LICENSE > "installer/payload/$Z/LICENSE.txt"
     (cd installer/payload && /c/Windows/System32/tar.exe -a -c -f "../../release/$Z.zip" "$Z")
     ls -la "release/$Z.zip" | awk '{print $5, $9}'
 fi

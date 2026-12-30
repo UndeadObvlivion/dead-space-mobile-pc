@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "hle/hle.h"
+#include "new_game.h"
 
 namespace hle {
 
@@ -33,7 +34,7 @@ std::string host_path(const std::string& guest) {
     }
     out = g_data_dir;
     for (auto& s : parts) out += "/" + s;
-    return out;
+    return new_game::chapters::redirect(out);
 }
 
 namespace {

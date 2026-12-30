@@ -1,6 +1,7 @@
 #include "menu_nav.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -11,6 +12,7 @@
 #include "game_patches.h"
 #include "hle/gles.h"
 #include "log.h"
+#include "new_game.h"
 
 namespace menu_nav {
 
@@ -30,19 +32,22 @@ std::map<u32, Seen> g_seen;  // button -> last update
 // ScrollingWindow::onEvent calls in progress (main thread): the window and the caller's return
 // address, restored by the return stub. Buttons updated inside belong to that window's content.
 std::vector<std::pair<u32, u32>> g_windows;
+std::map<u32, Seen> g_live_windows;  // every ScrollingWindow that updated -> when, and its class
 u32 g_return_stub = 0;
 u32 fn_window_rect = 0;
 u64 g_frame = 1;
 u32 fn_rect = 0;
 int g_screen_w = 1, g_screen_h = 1;
+// Layout units -> pixels. The game fits its 320 units to the height, whatever the width.
+float layout_scale() { return g_screen_h / 320.0f; }
 
 u32 g_focus = 0;          // highlighted button
 float g_fx = -1, g_fy = -1;  // its last centre
-int g_repick_tries = 0;   // frames spent waiting for the new page's rows
-int g_repick = 0;         // frames until the highlight is placed again (page turning)
+u32 g_turned = 0;         // when an options page was turned (SDL ticks; 0 = the highlight has been placed since)
+constexpr u32 kTurnMs = 420, kRowsMs = 750;  // the page slides in; at most this much longer for its rows
 bool g_keyboard = false;  // highlight shown (a navigation key was used since the last mouse use)
 std::function<void(float, float)> g_tap;
-std::function<void()> g_quit;
+std::function<void()> g_quit, g_changelog, g_chapters;
 
 void on_button_event(cpu::Ctx& c) {
     u32 ev = c.reg(1);
@@ -77,6 +82,7 @@ bool can_ask(u32 b, const Seen& seen) {
 }
 void on_window_event(cpu::Ctx& c) {
     if (g_windows.size() > 16) return;  // runaway (should not happen)
+    if (mem::r32(c.reg(1) + 4) == 10) g_live_windows[c.reg(0)] = {g_frame, 0, mem::r32(c.reg(0)), 0};
     g_windows.push_back({c.reg(0), c.lr()});
     c.set_reg(14, g_return_stub);  // the window's onEvent returns through on_window_return
 }
@@ -93,7 +99,7 @@ bool window_view(u32 win, float& ox, float& oy, float r[4]) {
     cpu::call(fn_window_rect, {buf, win});
     std::memcpy(r, mem::host(buf), 16);  // float x, y, w, h
     // window layouts sit in a 480-unit frame centred on the (wider) screen
-    float k = std::min(g_screen_w / 480.0f, g_screen_h / 320.0f), margin = (g_screen_w / k - 480.0f) * 0.5f;
+    float k = layout_scale(), margin = (g_screen_w / k - 480.0f) * 0.5f;
     r[0] += margin;
     ox = r[0] + float(s32(mem::r32(win + 0x9c)));
     s32 sy = s32(mem::r32(win + 0xa0));  // vertical scroll (INT_MIN-like in horizontal-only windows)
@@ -114,6 +120,7 @@ u32 g_item_window = 0, g_item_window_vtable = 0;  // the ScrollingWindow showing
 void on_item_destroyed(cpu::Ctx& c) { g_items.erase(c.reg(0)); }
 void on_window_destroyed(cpu::Ctx& c) {
     std::erase_if(g_seen, [&](const auto& s) { return s.second.window == c.reg(0); });
+    g_live_windows.erase(c.reg(0));
     if (g_item_window == c.reg(0)) g_item_window = 0, g_items.clear();
 }
 void note_item(cpu::Ctx& c, bool across) {
@@ -167,7 +174,7 @@ std::string wname(u32 ws) {
 std::vector<Button> all_buttons() {
     std::vector<Button> out;
     static u32 rect = mem::heap_alloc(16, 8);
-    float k = std::min(g_screen_w / 480.0f, g_screen_h / 320.0f);  // layout units -> pixels
+    float k = layout_scale();  // layout units -> pixels
     for (auto& [b, seen] : g_seen) {
         if (seen.frame + 1 < g_frame || !can_ask(b, seen)) continue;
         cpu::call(fn_rect, {rect, b});
@@ -243,16 +250,24 @@ std::vector<Button> usable() {
         if (cx < 0 || cy < 0 || cx > g_screen_w || cy > g_screen_h) continue;  // off screen
         out.push_back(b);
     }
-    // The main menu's Quit button (game_patches.cpp adds it to the layout: a top-bar button whose touch
-    // region is 14..106 x 14..45 inside an entity 120 units from the right edge, 23 from the top). It is
-    // there whenever the main menu's own four buttons are.
-    int main_buttons = 0;
-    for (auto& b : out) main_buttons += b.name == "BTN_PLAY" || b.name == "BTN_OPTIONS" || b.name == "BTN_EXTRAS" || b.name == "BTN_INFO";
-    if (main_buttons == 4) {
-        float k = std::min(g_screen_w / 480.0f, g_screen_h / 320.0f), w = g_screen_w / k;
-        Button q{1, "BTN_QUITGAME", int((w - 120 + 14) * k), int((23 + 14) * k), int(92 * k), int(31 * k), false};
-        q.virt = true;
-        out.push_back(q);
+    // The main menu's Quit and Changelog buttons (game_patches.cpp adds them to the layout: top-bar buttons
+    // whose touch region is 14..106 x 14..45 inside an entity 120 units from the right edge, 23 from the
+    // top). They are there whenever the main menu's own four buttons are.
+    // The same button on the Select Profile screen opens Chapter Select.
+    int main_buttons = 0, profiles = 0;
+    for (auto& b : out) {
+        main_buttons += b.name == "BTN_PLAY" || b.name == "BTN_OPTIONS" || b.name == "BTN_EXTRAS" || b.name == "BTN_INFO";
+        profiles += b.name.rfind("BTN_PROFILE", 0) == 0;
+    }
+    if (main_buttons == 4 || profiles == 3) {
+        float k = layout_scale(), w = g_screen_w / k;
+        auto add = [&](u32 id, const char* name, Offset o) {
+            Button q{id, name, int((w - 120 + 14 + o.x) * k), int((23 + 14 + o.y) * k), int(92 * k), int(31 * k), false};
+            q.virt = true;
+            out.push_back(q);
+        };
+        if (profiles == 3) add(3, "BTN_CHAPTERS", chapters_offset(w));
+        else add(1, "BTN_QUITGAME", {0, 0}), add(2, "BTN_CHANGELOG", changelog_offset(w));
     }
     // the lists stay drawn (faded out) under a confirmation dialog: their entries count only while
     // their screen's own Back button is in use
@@ -269,7 +284,7 @@ const Button* find(const std::vector<Button>& v, u32 obj) {
 }
 
 // The button nearest (fx, fy), or the top-left one (of the game's own buttons: the first highlight on
-// the main menu is Play, not the port's Quit button above it)
+// the main menu is Play, not one of the port's buttons above it)
 const Button* nearest(const std::vector<Button>& v, float fx, float fy) {
     const Button* best = nullptr;
     float bd = 1e30f;
@@ -282,6 +297,13 @@ const Button* nearest(const std::vector<Button>& v, float fx, float fy) {
         if (d < bd) bd = d, best = &b;
     }
     return best;
+}
+
+// Where the highlight starts: on what is chosen already (a difficulty, a save slot), else on the top-left button
+const Button* first_choice(const std::vector<Button>& v) {
+    for (auto& b : v)
+        if (!b.item && !b.virt && !b.in_window && mem::r32(b.obj + 0x64) == 4) return &b;
+    return nearest(v, -1, -1);
 }
 
 // Next button from `from` in direction (dx, dy): must lie in that direction; prefers small
@@ -356,10 +378,13 @@ void install() {
 
 void set_tap(std::function<void(float, float)> tap) { g_tap = std::move(tap); }
 void set_quit(std::function<void()> ask_to_quit) { g_quit = std::move(ask_to_quit); }
+void set_changelog(std::function<void()> show) { g_changelog = std::move(show); }
+void set_chapters(std::function<void()> show) { g_chapters = std::move(show); }
 bool click(float x, float y) {
     for (auto& b : usable())
         if (b.virt && x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) {
-            if (g_quit) g_quit();
+            auto& act = b.name == "BTN_CHANGELOG" ? g_changelog : b.name == "BTN_CHAPTERS" ? g_chapters : g_quit;
+            if (act) act();
             return true;
         }
     return false;
@@ -367,6 +392,11 @@ bool click(float x, float y) {
 
 std::vector<Button> buttons() { return all_buttons(); }
 std::vector<Button> usable_buttons() { return usable(); }
+bool press(const std::string& name) {
+    for (auto& b : usable_buttons())
+        if (b.name == name && g_tap) return g_tap(b.x + b.w * 0.5f, b.y + b.h * 0.5f), true;
+    return false;
+}
 std::string focused() {
     if (!g_keyboard) return "";
     auto v = usable();
@@ -374,6 +404,50 @@ std::string focused() {
     return b ? b->name : "";
 }
 void hide() { g_keyboard = false; }
+
+namespace {
+// Options: the next / previous page; the highlight goes to its first row once it has slid in
+void turn_page(int dir) {
+    if (!patches::options_page(dir)) return;
+    g_focus = 0;
+    g_turned = std::max(1u, SDL_GetTicks());
+}
+}  // namespace
+
+// Scrolls the window under (x, y), or the only one there is: the store, the bench, achievements, wallpapers,
+// help, logs... `notches` as a mouse wheel's: up is positive.
+bool wheel(float notches, float x, float y) {
+    static u32 buf = mem::heap_alloc(16, 8);
+    if (!fn_window_rect) return false;
+    u32 best = 0;
+    float bw = 0, bh = 0;
+    for (auto& [win, seen] : g_live_windows) {
+        if (seen.frame + 1 < g_frame || !still_there(win, seen.vtable) || !mem::r8(win + 0x24)) continue;
+        const u32 content = mem::r32(win + 0x7c);
+        if (!object_at(content)) continue;
+        cpu::call(fn_window_rect, {buf, win});
+        float r[4];
+        std::memcpy(r, mem::host(buf), 16);
+        const u32 vt = mem::r32(content);
+        const float over_w = float(s32(cpu::call(mem::r32(vt + 0x28), {content}))) - r[2],
+                    over_h = float(s32(cpu::call(mem::r32(vt + 0x2c), {content}))) - r[3];
+        if (!(over_w > 1 || over_h > 1)) continue;  // all of it is in view
+        const float k = layout_scale(), left = r[0] + (g_screen_w / k - 480.0f) * 0.5f;
+        const bool under = x >= left * k && x < (left + r[2]) * k && y >= r[1] * k && y < (r[1] + r[3]) * k;
+        if (best && !under) continue;
+        best = win, bw = over_w, bh = over_h;
+        if (under) break;
+    }
+    if (!best) return false;
+    const bool across = bh <= 1;  // (side by side: the bench)
+    const u32 field = best + (across ? 0x9c : 0xa0);
+    const int now = s32(mem::r32(field)), to = std::clamp(now + int(std::lround(notches * 40)), -int(across ? bw : bh), 0);
+    mem::w32(field, u32(to));
+    mem::w32(best + (across ? 0x8c : 0x90), 0);  // (its own momentum)
+    for (auto& [o, it] : g_items)
+        if (best == g_item_window && it.across == across) (across ? it.x : it.y) += float(to - now);
+    return true;
+}
 
 bool event(const SDL_Event& e, bool gameplay_active) {
     if (gameplay_active) {
@@ -387,6 +461,10 @@ bool event(const SDL_Event& e, bool gameplay_active) {
         return false;
     }
     if (e.type != SDL_KEYDOWN) return false;
+    if (new_game::message_waiting() && g_tap) {  // "Press any key to continue"
+        if (!e.key.repeat) g_tap(float(g_screen_w) * 0.5f, float(g_screen_h) * 0.5f);
+        return true;
+    }
     int dx = 0, dy = 0;
     bool confirm = false;
     switch (e.key.keysym.scancode) {
@@ -394,16 +472,27 @@ bool event(const SDL_Event& e, bool gameplay_active) {
     case SDL_SCANCODE_S: case SDL_SCANCODE_DOWN: dy = 1; break;
     case SDL_SCANCODE_A: case SDL_SCANCODE_LEFT: dx = -1; break;
     case SDL_SCANCODE_D: case SDL_SCANCODE_RIGHT: dx = 1; break;
+    case SDL_SCANCODE_PAGEUP: case SDL_SCANCODE_PAGEDOWN: {  // (LB / RB on a controller)
+        const int dir = e.key.keysym.scancode == SDL_SCANCODE_PAGEUP ? -1 : 1;
+        if (patches::options_open()) {
+            if (!e.key.repeat) g_keyboard = true, turn_page(dir);
+        } else {
+            wheel(float(-4 * dir), -1, -1);
+        }
+        return true;
+    }
     case SDL_SCANCODE_SPACE: case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: confirm = true; break;
     default: return false;
     }
     auto v = usable();
     if (v.empty()) return false;
-    if (g_repick > 0) return true;  // page still turning
+    // up / down on a page of text (Help, the Changelog...), which has no other buttons than these: scrolls it
+    if (dy && std::all_of(v.begin(), v.end(), [](const Button& b) { return b.name == "BTN_BACK" || b.name == "BTN_HOME"; }) && wheel(float(-dy), -1, -1)) return true;
+    if (g_turned && SDL_GetTicks() - g_turned < kTurnMs) return true;  // page still turning
     const Button* cur = g_keyboard ? find(v, g_focus) : nullptr;
     if (!cur) {
         // first key (or the highlighted button went away): highlight the top-left button
-        set_focus(nearest(v, -1, -1));  // top-left button
+        set_focus(first_choice(v));
         g_keyboard = true;
         if (!confirm) return true;
         cur = find(v, g_focus);
@@ -429,29 +518,30 @@ bool event(const SDL_Event& e, bool gameplay_active) {
     // button that way
     const Button* n = step(v, *cur, dx, dy, dx != 0);
     // up / down in a list of options rows: when the next row that way is not on screen, the page scrolls
-    // one row and the highlight moves onto the row that comes into view
+    // one row and the highlight moves onto the row that comes into view (further when the rows there are
+    // switched off, like the Native renderer's options under Legacy)
     if (dy && cur->in_window && patches::options_open() && (!n || !n->in_window)) {
-        if (patches::options_wheel(-dy)) {
-            const u32 obj = cur->obj;
+        const u32 obj = cur->obj;
+        bool scrolled = false;
+        while (patches::options_wheel(-dy)) {
+            scrolled = true;
             v = usable();
             cur = find(v, obj);
             const Button* m = cur ? step(v, *cur, 0, dy) : nullptr;
-            if (m && m->in_window) set_focus(m);
-            else if (!cur) {  // the highlighted row itself scrolled out: the row now in its place
+            if (!cur) {  // the highlighted row itself scrolled out: the first one now in view that way
                 std::vector<Button> rows;
                 for (auto& b : v)
                     if (b.in_window) rows.push_back(b);
-                if (const Button* r = nearest(rows, g_fx, g_fy)) set_focus(find(v, r->obj));
+                if (const Button* r = nearest(rows, g_fx, dy > 0 ? 0.0f : float(g_screen_h))) m = find(v, r->obj);
             }
+            if (!m || !m->in_window) continue;
+            set_focus(m);
             return true;
         }
+        if (scrolled) return true;
     }
     if (!n && dx && patches::options_open()) {
-        if (patches::options_page(dx)) {
-            g_focus = 0;
-            g_repick = 25;  // after the page has slid in: the first row of the new page
-            g_repick_tries = 0;
-        }
+        turn_page(dx);
         return true;
     }
     if (!n) n = step(v, *cur, dx, dy);
@@ -468,8 +558,9 @@ void frame(bool gameplay_active) {
     g_windows.clear();  // (between game frames nothing is in progress)
     for (auto it = g_items.begin(); it != g_items.end();)
         it = it->second.frame + 2 < g_frame ? g_items.erase(it) : std::next(it);
-    if (gameplay_active || !g_keyboard) return;
-    if (g_repick > 0 && --g_repick > 0) return;
+    if (gameplay_active || !g_keyboard || patches::options_closing()) return;
+    const u32 turned = g_turned ? SDL_GetTicks() - g_turned : kTurnMs + kRowsMs;
+    if (turned < kTurnMs) return;
     auto v = usable();
     const Button* b = find(v, g_focus);
     if (!b) {
@@ -477,11 +568,9 @@ void frame(bool gameplay_active) {
         // highlighted button gone (new screen / page): the top-left one; on an options page its first
         // row, waiting a little if the page's rows have not slid into view yet
         const Button* first = patches::options_open() ? first_row(v) : nullptr;
-        if (!first && patches::options_open() && g_repick_tries++ < 45) {
-            g_repick = 1;
-            return;
-        }
-        set_focus(first ? first : nearest(v, -1, -1));
+        if (!first && patches::options_open() && turned < kTurnMs + kRowsMs) return;
+        g_turned = 0;
+        set_focus(first ? first : first_choice(v));
         b = find(v, g_focus);
     }
     // outline, pulsing

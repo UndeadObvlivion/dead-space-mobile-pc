@@ -18,10 +18,15 @@
 #include "hle/hle.h"
 #include "input.h"
 #include "log.h"
+#include "menu_screens.h"
+#include "menu_nav.h"
 #include "objects.h"
+#include "pad_icons.h"
 #include "render/native.h"
 #include "sbin.h"
 #include "settings.h"
+#include "sound.h"
+#include "sound_links.h"
 
 namespace patches {
 
@@ -55,15 +60,17 @@ struct PortRow {
     std::string label;  // English label (all languages)
     bool slider;
     int bind;           // input binding index, or -1
-    int page;           // 4 = Graphics, 5 = Controls
+    int page;           // 1 = General, 4 = Graphics, 5 = Controls, 6 = Controller
     int row;            // position on that page, from the top
 };
-const int kFpsLimits[5] = {60, 120, 144, 240, 0};  // Frame Rate Limit options (0 = unlimited)
-constexpr int kGamePages = 3, kPageGraphics = 4, kPageControls = 5, kPageController = 6;
-constexpr float kRowPitch = 37.0f, kRowTop = 19.0f, kRowScale = 0.8f;  // layout units (the game spaces its rows 60 apart)
+const int kFpsLimits[] = {30, 60, 72, 90, 120, 144, 240, 0};  // Frame Rate Limit options (0 = unlimited)
+std::string fps_text_id(int limit) { return limit ? "PORT_FPS_" + std::to_string(limit) : "PORT_FPS_OFF"; }
+constexpr int kPageGeneral = 1, kGamePages = 3, kPageGraphics = 4, kPageControls = 5, kPageController = 6;
+constexpr float kRowPitch = 37.0f, kRowTop = 19.0f, kRowScale = 0.8f, kRowWidth = 0.9f;  // layout units (the game spaces its rows 60 apart)
 const std::vector<PortRow>& port_rows() {
     static const std::vector<PortRow> rows = [] {
-        std::vector<PortRow> r = {{"RENDERER", "Renderer", false, -1, kPageGraphics, 0},
+        std::vector<PortRow> r = {{"VOICE", "Voices", true, -1, kPageGeneral, 0},
+                                  {"RENDERER", "Renderer", false, -1, kPageGraphics, 0},
                                   {"TEXFILTER", "Texture Filtering", false, -1, kPageGraphics, 0},
                                   {"BLOOM", "Bloom", false, -1, kPageGraphics, 0},
                                   {"SHARPEN", "Sharpening", false, -1, kPageGraphics, 0},
@@ -139,7 +146,7 @@ template <class T> void put(u8* p, T v) { std::memcpy(p, &v, sizeof v); }
 // entity names and label, placed in both options panes (main menu and pause menu):
 //   - "Anti-Aliasing" under "Invert Y Axis" on page 3
 //   - the port rows on pages 4+ (pages are 480 units apart, rows 60 apart)
-const float kQuitTextDy = 23.0f;  // the caption of the top-bar button, moved down into it
+const float kTopTextDx = -1.4f, kTopTextDy = 25.5f;  // the caption of a top-bar button, moved down into its middle
 
 bool patch_layouts(sbin::Database& db) {
     int s_layout = db.find_struct("Layout"), s_entity = db.find_struct("Entity"), s_vertex = db.find_struct("Vertex");
@@ -147,6 +154,9 @@ bool patch_layouts(sbin::Database& db) {
     const int o_id = db.field_offset(s_layout, "layoutId"), o_ents = db.field_offset(s_layout, "entities");
     const int o_name = db.field_offset(s_entity, "entityName"), o_str = db.field_offset(s_entity, "stringId");
     const int o_lay = db.field_offset(s_entity, "layout"), o_verts = db.field_offset(s_entity, "vertices");
+    const int o_image = db.field_offset(s_entity, "image");
+    const int o_anchor = db.field_offset(s_vertex, "anchorx");
+    const int o_colour = db.field_offset(s_entity, "colorId");
     const int o_x = db.field_offset(s_vertex, "x"), o_y = db.field_offset(s_vertex, "y");
     const int esize = db.struct_size(s_entity), lsize = db.struct_size(s_layout);
 
@@ -157,13 +167,13 @@ bool patch_layouts(sbin::Database& db) {
         return -1;
     };
     auto entities = [&](size_t layout) { return size_t(get<s32>(db.body(layout) + o_ents)); };
-    auto clone_array = [&](size_t arr, float dx, float dy, float k = 1.0f) -> s32 {
+    auto clone_array = [&](size_t arr, float dx, float dy, float kx = 1.0f, float ky = 1.0f) -> s32 {
         u32 n = db.array_count(arr), stride = db.array_stride(arr);
         std::vector<u8> d(db.body(arr), db.body(arr) + size_t(n) * stride);
         for (u32 i = 0; i < n; i++) {
             u8* v = &d[i * stride];
-            put<float>(v + o_x, get<float>(v + o_x) * k + dx);
-            put<float>(v + o_y, get<float>(v + o_y) * k + dy);
+            put<float>(v + o_x, get<float>(v + o_x) * kx + dx);
+            put<float>(v + o_y, get<float>(v + o_y) * ky + dy);
         }
         return s32(db.add_array(db.array_elem_type(arr), db.array_struct(arr), n, d));
     };
@@ -178,10 +188,15 @@ bool patch_layouts(sbin::Database& db) {
     // 1. row layouts: copies of a template row with "SENSITIVITY" / "INVERT_Y" in its entity
     //    names replaced, and its label text id swapped
     auto make_row = [&](long tmpl, const std::string& old_key, const std::string& new_key, const std::string& label_id,
-                        const std::string& layout_id, float scale = 1.0f) -> s32 {
+                        const std::string& layout_id) -> s32 {
         size_t ents = entities(size_t(tmpl));
         u32 n = db.array_count(ents);
-        std::vector<u8> row(db.body(ents), db.body(ents) + size_t(n) * esize);
+        std::vector<u8> row;
+        for (bool bars : {true, false})  // the header bars first, so nothing of them is drawn over a button
+            for (u32 i = 0; i < n; i++) {
+                const u8* e = db.body(ents) + size_t(i) * size_t(esize);
+                if ((db.string(get<u16>(e + o_name)).rfind("BTN_HEADER_", 0) == 0) == bars) row.insert(row.end(), e, e + esize);
+            }
         for (u32 i = 0; i < n; i++) {
             u8* e = &row[i * esize];
             std::string name = db.string(get<u16>(e + o_name));
@@ -189,13 +204,14 @@ bool patch_layouts(sbin::Database& db) {
             if (auto k = name.find(old_key); k != std::string::npos) name.replace(k, old_key.size(), new_key);
             put<u16>(e + o_name, db.add_string(name));
             s32 v = get<s32>(e + o_verts);
-            // A scaled row shrinks toward its origin (the right end of a selector row, the left end of a
-            // slider row): shift it so both kinds stay centred on the same column. The slider itself moves
-            // a little further right, clear of its label (text does not shrink).
-            bool is_slider_row = old_key == "SENSITIVITY";
-            float dx = scale == 1.0f ? 0.0f : (is_slider_row ? 1.0f : -1.0f) * 338.0f * (1.0f - scale) * 0.5f;
-            if (scale != 1.0f && is_slider_row && db.string(get<u16>(e + o_name)) == "BTN_" + new_key) dx += 22.0f;
-            if (v >= 0) put<s32>(e + o_verts, clone_array(size_t(v), dx, 0, scale));
+            // A row shrinks toward its origin (the right end of a selector row, the left end of a slider row):
+            // shift it so both kinds stay centred on the same column. The art and the text keep their size, so
+            // the control moves down, clear of the header's bar, and a slider a little right, clear of its label.
+            const bool slider_row = old_key != "INVERT_Y" && old_key != "LANGUAGE";
+            const bool control = db.string(get<u16>(e + o_name)) == "BTN_" + new_key;
+            float dx = (slider_row ? 1.0f : -1.0f) * 338.0f * (1.0f - kRowWidth) * 0.5f, dy = control ? 8.5f : db.string(get<u16>(e + o_name)) == "HEADER_" + new_key ? 2.5f : 0.0f;
+            if (control && slider_row) dx += 5.0f;
+            if (v >= 0) put<s32>(e + o_verts, clone_array(size_t(v), dx, dy, kRowWidth, kRowScale));
         }
         s32 row_ents = s32(db.add_array(16, u16(s_entity), n, row));
         std::vector<u8> lay(size_t(lsize), 0);
@@ -204,55 +220,133 @@ bool patch_layouts(sbin::Database& db) {
         return s32(db.add_struct_object(u16(s_layout), lay));
     };
     std::vector<s32> new_layouts;
-    new_layouts.push_back(make_row(row9, "INVERT_Y", "ANTI_ALIASING", "OPTIONS_ANTI_ALIASING", "UI_HEADER_OPTIONS10", kRowScale));
+    new_layouts.push_back(make_row(row9, "INVERT_Y", "ANTI_ALIASING", "OPTIONS_ANTI_ALIASING", "UI_HEADER_OPTIONS10"));
     for (auto& r : port_rows())
         new_layouts.push_back(make_row(r.slider ? row8 : row9, r.slider ? "SENSITIVITY" : "INVERT_Y", "PORT_" + r.key,
-                                       "OPTIONS_PORT_" + r.key, "UI_HEADER_PORT_" + r.key, kRowScale));
+                                       "OPTIONS_PORT_" + r.key, "UI_HEADER_PORT_" + r.key));
 
-    // A Quit button on the main menu. The game can exit (the back key on the main menu asks "Are you sure
-    // you want to exit?"), but shows no button for it. This one takes the place of the two hidden top-right
-    // links to EA's store pages, with the same top-bar button art: a copy of that button's layout without
-    // the logos, its caption replaced by "Quit" inside the button. The game makes no widget for an entity
-    // it does not know, so menu_nav treats its area as a button and sends the back key.
-    {
-        long top = find_layout("UI_BUTTON_MAIN_TOP"), menu = find_layout("UI_MAIN");
-        if (top >= 0 && menu >= 0) {
-            size_t ents = entities(size_t(top));
-            u32 n = db.array_count(ents), kept = 0;
-            std::vector<u8> src(db.body(ents), db.body(ents) + size_t(n) * esize), out;
-            for (u32 i = 0; i < n; i++) {
-                u8* e = &src[i * esize];
-                std::string name = db.string(get<u16>(e + o_name));
-                if (name.rfind("ICON_", 0) == 0 || name == "TEXT_DOWNLOAD_CONTENT") continue;
-                if (name == "TEXT_MORE_GAMES") {
-                    put<u16>(e + o_name, db.add_string("TEXT_QUIT"));
-                    put<u16>(e + o_str, db.add_string("PORT_QUIT_GAME"));
-                    s32 v = get<s32>(e + o_verts);
-                    if (v >= 0) put<s32>(e + o_verts, clone_array(size_t(v), 0, kQuitTextDy));
+    // The General page has three rows and gets a fourth: they take the size of the port rows to fit
+    const struct {
+        const char *layout, *key, *label;
+    } general[] = {{"UI_HEADER_OPTIONS1", "SFX", "SOUND_FX"}, {"UI_HEADER_OPTIONS2", "MUSIC", "MUSIC"},
+                   {"UI_HEADER_OPTIONS3", "LANGUAGE", "LANGUAGE"}, {"UI_HEADER_OPTIONS6", "BRIGHTNESS", "BRIGHTNESS"}};
+    for (auto& g : general)
+        if (long l = find_layout(g.layout); l >= 0) new_layouts.push_back(make_row(l, g.key, g.key, g.label, std::string(g.layout) + "_SMALL"));
+
+    // Quit and Changelog buttons on the main menu. The game can exit (the back key on the main menu asks "Are
+    // you sure you want to exit?"), but shows no button for it. They take the place of the hidden top-right
+    // links to EA's store pages: copies of that button's layout without the logos, the caption replaced and moved
+    // inside the button, in the blue of the menu's other buttons. The game makes no widget for an entity it does
+    // not know, so menu_nav treats their areas as buttons.
+    // Chapters on the Select Profile screen is one more of them.
+    auto top_button = [&](const char* name, const char* layout_id, const char* caption, menu_nav::Offset at, const char* screen = "UI_MAIN") {
+        long top = find_layout("UI_BUTTON_MAIN_TOP"), menu = find_layout("UI_MAIN"), into = find_layout(screen);
+        const long stretch = find_layout("UI_BUTTON_STRETCH_OFF");
+        if (top < 0 || menu < 0 || into < 0 || stretch < 0 || o_image < 0) return;
+        size_t ents = entities(size_t(top));
+        u32 n = db.array_count(ents), kept = 0;
+        std::vector<u8> src(db.body(ents), db.body(ents) + size_t(n) * esize), out;
+        for (u32 i = 0; i < n; i++) {
+            u8* e = &src[i * esize];
+            std::string part = db.string(get<u16>(e + o_name));
+            // (BTN_ON is the pressed look, teal with a white edge: the game hides it, but there is no widget here)
+            if (part.rfind("ICON_", 0) == 0 || part == "TEXT_DOWNLOAD_CONTENT" || part == "BTN_ON") continue;
+            if (part == "BTN_OFF") {  // teal and hollow: the blue pieces of the game's stretching button instead
+                const size_t blue = entities(size_t(stretch));
+                for (u32 k = 0; k < db.array_count(blue); k++) {
+                    std::vector<u8> p(db.body(blue) + size_t(k) * esize, db.body(blue) + size_t(k + 1) * esize);
+                    const std::string image = db.string(get<u16>(&p[size_t(o_image)]));
+                    const bool left = image.find("_left_") != std::string::npos, right = image.find("_right_") != std::string::npos;
+                    if (!left && !right && image.find("_stch_stch_") == std::string::npos) continue;  // (its text)
+                    const float x0 = left ? 15.0f : right ? 78.0f : 59.0f, x1 = left ? 59.0f : right ? 104.0f : 78.0f;
+                    const size_t rect = size_t(clone_array(size_t(get<s32>(&p[size_t(o_verts)])), 0, 0));
+                    for (int c = 0; c < 2; c++) {
+                        u8* v = db.body(rect) + size_t(c) * db.array_stride(rect);
+                        put<float>(v + o_x, c ? x1 : x0);
+                        put<float>(v + o_y, c ? 44.5f : 16.5f);
+                        if (o_anchor >= 0) put<float>(v + o_anchor, 0.0f);  // (all from the left edge)
+                    }
+                    put<s32>(&p[size_t(o_verts)], s32(rect));
+                    out.insert(out.end(), p.begin(), p.end());
+                    kept++;
                 }
-                out.insert(out.end(), e, e + esize);
-                kept++;
+                continue;
             }
-            s32 quit_ents = s32(db.add_array(16, u16(s_entity), kept, out));
-            std::vector<u8> lay(size_t(lsize), 0);
-            put<u16>(&lay[size_t(o_id)], db.add_string("UI_BUTTON_QUIT_TOP"));
-            put<s32>(&lay[size_t(o_ents)], quit_ents);
-            new_layouts.push_back(s32(db.add_struct_object(u16(s_layout), lay)));
+            if (part == "TEXT_MORE_GAMES") {
+                put<u16>(e + o_name, db.add_string(std::string("TEXT_") + name));
+                put<u16>(e + o_str, db.add_string(caption));
+                if (o_colour >= 0) put<u16>(e + o_colour, db.add_string("UI_HEADER_TOP"));  // the light blue of Play's text
+                s32 v = get<s32>(e + o_verts);
+                if (v >= 0) put<s32>(e + o_verts, clone_array(size_t(v), kTopTextDx, kTopTextDy));
+            }
+            out.insert(out.end(), e, e + esize);
+            kept++;
+        }
+        s32 parts = s32(db.add_array(16, u16(s_entity), kept, out));
+        std::vector<u8> lay(size_t(lsize), 0);
+        put<u16>(&lay[size_t(o_id)], db.add_string(layout_id));
+        put<s32>(&lay[size_t(o_ents)], parts);
+        new_layouts.push_back(s32(db.add_struct_object(u16(s_layout), lay)));
 
-            size_t arr = entities(size_t(menu));
-            u32 m = db.array_count(arr);
-            std::vector<u8> d(db.body(arr), db.body(arr) + size_t(m) * esize);
-            for (u32 i = 0; i < m; i++) {
-                if (db.string(get<u16>(&d[i * esize] + o_name)) != "BTN_EA") continue;
-                std::vector<u8> e(d.begin() + i * esize, d.begin() + (i + 1) * esize);
-                put<u16>(&e[size_t(o_name)], db.add_string("BTN_QUITGAME"));
-                put<u16>(&e[size_t(o_lay)], db.add_string("UI_BUTTON_QUIT_TOP"));
-                d.insert(d.end(), e.begin(), e.end());
-                db.add_array(16, u16(s_entity), m + 1, d);
-                db.replace_with_last(arr);
-                LOGI("menu patch: Quit button added to the main menu");
-                break;
+        const size_t from = entities(size_t(menu)), arr = entities(size_t(into));
+        const u32 m = db.array_count(arr);
+        std::vector<u8> d(db.body(arr), db.body(arr) + size_t(m) * esize);
+        for (u32 i = 0; i < db.array_count(from); i++) {
+            const u8* ea = db.body(from) + size_t(i) * esize;
+            if (db.string(get<u16>(ea + o_name)) != "BTN_EA") continue;
+            std::vector<u8> e(ea, ea + esize);
+            put<u16>(&e[size_t(o_name)], db.add_string(std::string("BTN_") + name));
+            put<u16>(&e[size_t(o_lay)], db.add_string(layout_id));
+            s32 v = get<s32>(&e[size_t(o_verts)]);
+            if ((at.x != 0 || at.y != 0) && v >= 0) put<s32>(&e[size_t(o_verts)], clone_array(size_t(v), at.x, at.y));
+            d.insert(d.end(), e.begin(), e.end());
+            db.add_array(16, u16(s_entity), m + 1, d);
+            db.replace_with_last(arr);
+            LOGI("menu patch: %s button added to %s", name, screen);
+            break;
+        }
+    };
+    top_button("QUITGAME", "UI_BUTTON_QUIT_TOP", "PORT_QUIT_GAME", {0, 0});
+    const float layout_w = float(g_config.screen_w) * 320.0f / float(std::max(1, g_config.screen_h));
+    top_button("CHANGELOG", "UI_BUTTON_CHANGELOG_TOP", "PORT_CHANGELOG", menu_nav::changelog_offset(layout_w));
+    top_button("CHAPTERS", "UI_BUTTON_CHAPTERS_TOP", "PORT_CHAPTERS", menu_nav::chapters_offset(layout_w), "UI_PROFILE");
+
+    // Chapter Select (menu_screens.cpp): the difficulty screen that the game showed before Hard was unlocked, its
+    // window as large as Help's, twelve buttons in place of its two, and a line of text under them
+    if (const long screen = find_layout("UI_DIFFICULTY2"), box = find_layout("UI_NOTIFICATION"); screen >= 0 && box >= 0) {
+        const size_t arr = entities(size_t(screen)), from = entities(size_t(box));
+        const u32 m = db.array_count(arr);
+        std::vector<u8> d, button;
+        s32 centred = -1;  // (corners measured from the middle of the screen)
+        auto rect = [&](float x0, float y0, float x1, float y1) {
+            const size_t v = size_t(clone_array(size_t(centred), 0, 0));
+            for (int c = 0; c < 2; c++) put<float>(db.body(v) + size_t(c) * db.array_stride(v) + o_x, c ? x1 : x0), put<float>(db.body(v) + size_t(c) * db.array_stride(v) + o_y, c ? y1 : y0);
+            return s32(v);
+        };
+        for (u32 i = 0; i < m; i++) {
+            std::vector<u8> e(db.body(arr) + size_t(i) * esize, db.body(arr) + size_t(i + 1) * esize);
+            const std::string name = db.string(get<u16>(&e[size_t(o_name)]));
+            if (name == "BTN_NORMAL") button = e, centred = get<s32>(&e[size_t(o_verts)]);
+            if (name != "BTN_NORMAL" && name != "BTN_EASY") d.insert(d.end(), e.begin(), e.end());
+        }
+        if (centred >= 0) {
+            for (u32 i = 0; i < u32(d.size()) / u32(esize); i++)
+                if (u8* e = &d[size_t(i) * esize]; db.string(get<u16>(e + o_name)) == "HEADER_MAIN") put<s32>(e + o_verts, rect(-232, -150, 231, 119));
+            for (int n = 0; n < menu_screens::kChapters; n++) {
+                const float x = -222.0f + 148.0f * float(n / 4), y = -113.0f + 42.0f * float(n % 4);
+                put<u16>(&button[size_t(o_name)], db.add_string("BTN_CHAPTER_" + std::to_string(n + 1)));
+                put<s32>(&button[size_t(o_verts)], rect(x, y, x + 149, y + 42));
+                d.insert(d.end(), button.begin(), button.end());
             }
+            for (u32 i = 0; i < db.array_count(from); i++) {
+                std::vector<u8> e(db.body(from) + size_t(i) * esize, db.body(from) + size_t(i + 1) * esize);
+                if (db.string(get<u16>(&e[size_t(o_name)])) != "TEXT_CONFIRMATION") continue;
+                put<u16>(&e[size_t(o_name)], db.add_string("TEXT_CHAPTER"));
+                put<s32>(&e[size_t(o_verts)], rect(-215, 57, 215, 95));
+                d.insert(d.end(), e.begin(), e.end());
+            }
+            db.add_array(16, u16(s_entity), u32(d.size() / size_t(esize)), d);
+            db.replace_with_last(arr);
         }
     }
 
@@ -303,6 +397,21 @@ bool patch_layouts(sbin::Database& db) {
         LOGI("menu patch: %d tutorial touch graphics hidden", hidden);
     }
 
+    // The page's name and number in the header ("Graphics 4/6"), longer than the game's own: clear of the arrow
+    if (long top = find_layout("UI_HEADER_MAIN_TOP"); top >= 0) {
+        size_t ents = entities(size_t(top));
+        for (u32 i = 0; i < db.array_count(ents); i++) {
+            const u32 at = i * u32(esize);
+            if (db.string(get<u16>(db.body(ents) + at + o_name)) != "TEXT_OPTIONS") continue;
+            const s32 v = clone_array(size_t(get<s32>(db.body(ents) + at + o_verts)), -20.0f, 0);
+            std::vector<u8> d(db.body(ents), db.body(ents) + size_t(db.array_count(ents)) * size_t(esize));
+            put<s32>(&d[at + size_t(o_verts)], v);
+            db.add_array(16, u16(s_entity), db.array_count(ents), d);
+            db.replace_with_last(ents);
+            break;
+        }
+    }
+
     // 3. place the rows in the main menu and pause menu options panes
     int added = 0;
     for (const char* pane : {"UI_OPTIONS_PANE", "HUD_OPTIONS_PANE"}) {
@@ -314,10 +423,17 @@ bool patch_layouts(sbin::Database& db) {
         // The last page only spaces two rows; move them up so three fit the scroll window
         // (same 60-unit spacing as the other pages).
         const float kShift = -26.0f;
+        auto general_row = [](int row) { return 16.0f + 44.0f * float(row); };
         long slider = -1, invert = -1;
         for (u32 i = 0; i < n; i++) {
             u8* e = &d[i * esize];
             std::string name = db.string(get<u16>(e + o_name));
+            for (auto& g : general)
+                if (name == std::string("BTN_") + g.key) {
+                    const int row = name == "BTN_SFX" ? 0 : name == "BTN_MUSIC" ? 1 : 3;
+                    put<s32>(e + o_verts, clone_array(size_t(get<s32>(e + o_verts)), 0, general_row(row) - first_vertex(e, o_y)));
+                    put<u16>(e + o_lay, db.add_string(std::string(g.layout) + "_SMALL"));
+                }
             if (name != "BTN_SENSITIVITY" && name != "BTN_INVERT_Y") continue;
             put<s32>(e + o_verts, clone_array(size_t(get<s32>(e + o_verts)), 0, kShift));
             (name == "BTN_INVERT_Y" ? invert : slider) = long(i);
@@ -330,6 +446,7 @@ bool patch_layouts(sbin::Database& db) {
             std::vector<u8> e = is_slider ? tmpl_slider : tmpl_toggle;
             float pitch = page > kGamePages ? kRowPitch : 60.0f;
             float dx = 480.0f * float(page - 3), dy = kRowTop + pitch * float(row) - first_vertex(e.data(), o_y);
+            if (page == kPageGeneral) dy = general_row(2) - first_vertex(e.data(), o_y), dx += 2.0f;  // under Music, which is that much further right
             put<u16>(&e[size_t(o_name)], db.add_string(name));
             put<u16>(&e[size_t(o_lay)], db.add_string(layout_id));
             put<s32>(&e[size_t(o_verts)], clone_array(size_t(get<s32>(&e[size_t(o_verts)])), dx, dy));
@@ -346,9 +463,108 @@ bool patch_layouts(sbin::Database& db) {
     return added > 0;
 }
 
-std::mutex g_pad_text_lock;
-std::set<std::string> g_pad_text_ids;
-std::map<std::string, u32> g_pad_text_ws;
+// The Help page (Info > Help), about touching the screen in the game's own text.
+std::string help_text(bool pad) {
+    auto key = [pad](const char* action) { return input::action_label(action, pad); };
+    const std::string stick = input::pad_label_of(pad_icons::RIGHT_STICK, "the Right Stick"), fire = key("fire"), use = key("interact"), aim = key("aim"),
+                      melee = key("melee"), dpad = input::pad_label_of(pad_icons::DPAD, "the D-pad");
+    const std::string look = pad ? "Use " + stick : "Move the mouse";
+    const std::string move = pad ? key("move_forward") : key("move_forward") + " / " + key("move_left") + " / " + key("move_back") + " / " + key("move_right");
+    const std::string pause = pad ? input::pad_label_of(SDL_CONTROLLER_BUTTON_START, "Start") : "Esc";
+    std::string t = "Controls\r\n";
+    auto entry = [&](const char* title, const std::string& text) { t += std::string("\r\n") + title + "\r\n" + text + "\r\n"; };
+    entry("Move", "Use " + move + ". Hold " + key("run") + " to run.");
+    entry("Look", look + ".");
+    entry("Quick Turn", "Press " + key("quick_turn") + (pad ? " while not aiming" : "") + " to turn 180 degrees.");
+    entry("Aim", "Hold " + aim + " to raise the weapon. " + look + " to aim.");
+    entry("Fire", "Press " + fire + " while aiming.");
+    entry("Secondary Fire Mode", "Outside Zero-G, press " + key("alt_fire") + " while aiming to switch fire modes.");
+    entry("Reload", "Press " + key("reload") + ".");
+    entry("Change Weapons", (pad ? "Use " + dpad : "Press 1-4 or turn the mouse wheel") + std::string(", or choose one in the RIG."));
+    entry("Interact", "Press " + use + " to open doors, pick things up and use what is in front of you.");
+    entry("Kinesis", "Put the crosshair on an object and press " + key("kinesis") + " to pick it up. Press " + fire + " to launch it, or " + key("kinesis") + " to put it down.");
+    entry("Stasis", "Press " + key("stasis") + " while aiming.");
+    entry("Melee", "Press " + melee + (pad ? " while not aiming." : "."));
+    entry("Stomp", "Get close to a crawling enemy or a stomp box and press " + key("stomp") + ".");
+    entry("Zero-G Jump", "Aim at a surface you can walk on and press " + key("jump") + ".");
+    entry("Navigation Line", "Press " + key("locator") + " to see the way to your objective.");
+    entry("RIG", "Press " + key("rig") + ".");
+    entry("Pause", "Press " + pause + ".");
+    if (!pad) entry("Other Keys", "F11: fullscreen on / off\r\nF8: switch the renderer\r\nF12: screenshot\r\n~ (under Esc): console");
+    t += "\r\nEvery key and button can be changed in Options, on the Controls and Controller pages.\r\n\r\n\r\nWeapons\r\n";
+    entry("Plasma Saw", "Get close to an enemy or a power box and press " + melee + ".");
+    entry("Plasma Cutter", "Primary Fire - shoots a vertical energy blast.\r\nSecondary Fire - shoots a horizontal energy blast.");
+    entry("Ripper", "Primary Fire - shoots a remote controlled titanium blade. " + look + " to steer it.\r\nSecondary Fire - shoots a blade forward, slicing whatever's in its way.");
+    entry("Line Gun", "Primary Fire - shoots a horizontal energy beam.\r\nSecondary Fire - shoots a timed mine that explodes, causing significant damage to enemies nearby.");
+    entry("Core Extractor", "Primary Fire - shoots four co-ordinated plasma beams.\r\nSecondary Fire - shoots a powerful, concentrated plasma beam. " + look + " to steer it.");
+    entry("Heavy Pulse Rifle", "This weapon can be purchased from the Store. It has a high rate of fire and infinite ammo, but can overheat and needs to cool down after each use.");
+    entry("Grapple", "Sometimes enemies will grab you. Press " + melee + " when the prompt says so. When it says TAP, press it again and again.");
+    entry("Swarm", "Press " + use + " rapidly to shake them off.");
+    return t;
+}
+
+// English: the game's touch instructions reworded for keyboard and mouse or for a controller, naming what is
+// bound to each action now. Looked up as the game asks for them (on_get_string).
+std::map<std::string, std::string> prompt_texts(bool pad) {
+    auto key = [pad](const char* action) { return input::action_label(action, pad); };
+    const std::string fwd = key("move_forward"), back = key("move_back"), left = key("move_left"), right = key("move_right");
+    std::string move = fwd.size() == 1 && back.size() == 1 && left.size() == 1 && right.size() == 1 ? fwd + left + back + right
+                                                                                                         : fwd + ", " + left + ", " + back + ", " + right;
+    if (pad) move = key("move_forward");
+    const std::string look = pad ? "Use " + input::pad_label_of(pad_icons::RIGHT_STICK, "the Right Stick") : "Move the mouse";
+    const std::string dpad = input::pad_label_of(pad_icons::DPAD, "D-pad");
+    const std::string aim = key("aim"), fire = key("fire"), use = key("interact"), kin = key("kinesis"), alt = key("alt_fire"), rig = key("rig");
+    std::map<std::string, std::string> out;
+    for (auto& [id, text] : std::initializer_list<std::pair<const char*, std::string>>{
+        {"help_text", help_text(pad)},
+        {"help_text_xplay", help_text(pad)},
+        {"TAP_TO_CONTINUE", pad ? "Press " + input::pad_label_of(SDL_CONTROLLER_BUTTON_A, "A") + " to continue" : "Press any key to continue"},
+        // (the same words label the plasma saw prompt and the grab prompts: the melee key does both)
+        {"SWIPE", "Press " + key("melee")},
+        {"SWIPE_STOMP", "Press " + key("stomp")},  // (the port's own id)
+        {"TAP", "Tap " + key("melee")},
+        {"LOADING_TIP_06", "Tap " + use + " rapidly if a Swarm attaches to you to kill them."},
+        {"SWIPE_HINT", pad ? input::pad_label_of(SDL_CONTROLLER_BUTTON_DPAD_LEFT, "D-pad Left") + " / " + input::pad_label_of(SDL_CONTROLLER_BUTTON_DPAD_RIGHT, "Right") + " for more hints" : "Left / Right arrow keys for more hints"},
+        {"TUTORIAL_MOVE_TEXT", "Use " + move + " to walk and strafe. Hold " + key("run") + " to run."},
+        {"TUTORIAL_LOOK_TEXT", look + " to look around."},
+        {"TUTORIAL_AIM_TEXT", "Hold " + aim + " to raise your weapon. " + look + " to aim at the power box. Press " + fire + " to fire."},
+        {"TUTORIAL_FIRE_TEXT", "Press " + fire + " with your weapon raised to fire. Target enemy's limbs to kill them quickly."},
+        {"TUTORIAL_MELEE_TEXT", "Get close to the Power Box, press " + use + " to open it and press " + key("melee") + " to swing your Plasma Saw."},
+        {"TUTORIAL_PLASMA_SAW_TEXT", "Press " + key("melee") + " to swing the Plasma Saw."},
+        {"TUTORIAL_STOMP_TEXT", "Get close to the stomp box and press " + key("stomp") + " to smash it open."},
+        {"TUTORIAL_QUICK_TURN_TEXT", "Press " + key("quick_turn") + " to quickly turn 180 degrees."},
+        {"TUTORIAL_RELOAD_TEXT", "Press " + key("reload") + " to reload weapon."},
+        {"TUTORIAL_STASIS_TEXT", "While aiming, press " + key("stasis") + " to fire a stasis blast at the door."},
+        {"TUTORIAL_KINESIS_TEXT", "Press " + kin + " near an object to use kinesis. Aim and press " + fire + " to launch the object."},
+        {"TUTORIAL_LOCATOR_TEXT", "Press " + key("locator") + " to access your locator."},
+        {"TUTORIAL_WEAPON_SELECT_TEXT", (pad ? "Use " + dpad : std::string("Press 1-4 or use the mouse wheel")) + " to select a weapon. " + rig + " opens the RIG."},
+        {"TUTORIAL_ALT_FIRE_TEXT", "Outside Zero-G, aim and press " + alt + " to switch fire modes."},
+        {"TUTORIAL_ALT_FIRE_PC_TEXT", "Outside Zero-G, aim and press " + alt + " to switch fire modes."},
+        {"TUTORIAL_TILT_BUTTON", "Outside Zero-G, aim and press " + alt + " to switch fire modes."},
+        {"TUTORIAL_ZERO_G_JUMP_TEXT", "Aim at a walkable surface and press " + key("jump") + " to perform a Zero-G jump."},
+        {"TUTORIAL_BENCH_TEXT", "Approach the Bench and press " + use + " to access the upgrade menu. Upgrading your RIG and weapons with Power Nodes is vital!"},
+        {"TUTORIAL_STORE_TEXT", "Approach the Store and press " + use + " to go shopping. You can buy new suits, ammo and extra Power Nodes."},
+        {"TUTORIAL_CORER_TEXT", "Press " + fire + " to fire four sheets of supercharged plasma."},
+        {"TUTORIAL_CORER_BEAM_TEXT", look + " to direct the concentrated plasma beam."},
+        {"TUTORIAL_REMOTE_SAW_TEXT", look + " to steer the remote saw"},
+        {"TUTORIAL_SAW_SHOT_TEXT", "Press " + fire + " to fire a powerful high velocity saw blade."},
+        {"LOADING_TIP_02", "Outside Zero-G, aim and press " + alt + " to switch fire modes."},
+        {"LOADING_TIP_06", "Press " + use + " rapidly if a Swarm attaches to you to kill them."},
+        {"LOADING_TIP_07", "Press " + kin + " near an object to use kinesis. Aim and press " + fire + " to launch the object."},
+        {"LOADING_TIP_08", "Press " + key("locator") + " to access your locator."},
+        {"LOADING_TIP_09", "While steering the Ripper's Remote Saw you can press " + fire + " at any time to launch the saw straight ahead."},
+        {"LOADING_TIP_12", "Press " + key("quick_turn") + " to quickly turn 180 degrees."},
+        {"LOADING_TIP_13", "Press " + key("reload") + " to reload your weapon."},
+        {"LOADING_TIP_14", look + " to steer the Corer's secondary fire beam attack."},
+        {"LOADING_TIP_15", "When using the Ripper's secondary fire, press " + fire + " to fire a powerful high velocity saw blade."},
+        {"LOADING_TIP_16", "Press " + key("stasis") + " while aiming to fire a stasis blast. Stasis slows down enemies dramatically for a short period of time."},
+        {"LOADING_TIP_17", (pad ? "Use " + dpad : std::string("Press 1-4 or use the mouse wheel")) + " to select a weapon."},
+        {"LOADING_TIP_18", "In Zero-G, aim at a walkable surface and press " + key("jump") + " to jump."},})
+        out[id] = text;
+    return out;
+}
+
+std::atomic<bool> g_text_english{false};  // the language whose texts were loaded last
 // Adds the new text ids to a language's string table.
 bool patch_strings(sbin::Database& db, const Lang& lang) {
     int s_table = db.find_struct("StringTable"), s_pair = db.find_struct("StringPair");
@@ -367,79 +583,10 @@ bool patch_strings(sbin::Database& db, const Lang& lang) {
             put<u16>(&e[size_t(o_text)], db.add_string(text));
             d.insert(d.end(), e.begin(), e.end());
         };
-        // English: the game's touch instructions reworded for keyboard and mouse, naming the keys bound
-        // when the game starts (a rebound key shows after a restart)
-        if (std::string(lang.dir) == "en-us")
-        for (int pad = 0; pad < 2; pad++) {
-            auto key = [pad](const char* action) { return input::action_label(action, pad != 0); };
-            const std::string fwd = key("move_forward"), back = key("move_back"), left = key("move_left"), right = key("move_right");
-            std::string move = fwd.size() == 1 && back.size() == 1 && left.size() == 1 && right.size() == 1 ? fwd + left + back + right
-                                                                                                                 : fwd + ", " + left + ", " + back + ", " + right;
-            if (pad) move = "the Left Stick";
-            const std::string look = pad ? "Use the Right Stick" : "Move the mouse";
-            const std::string aim = key("aim"), fire = key("fire"), use = key("interact"), alt = key("alt_fire"), rig = key("rig");
-            const std::pair<const char*, std::string> texts[] = {
-                {"TAP_TO_CONTINUE", pad ? "Press A to continue" : "Press any key to continue"},
-                // (the same words label the plasma saw prompt and the grab prompts: the melee key does both)
-                {"SWIPE", "Press " + key("melee")},
-                {"TAP", "Tap " + key("melee")},
-                {"LOADING_TIP_06", "Tap " + use + " rapidly if a Swarm attaches to you to kill them."},
-                {"SWIPE_HINT", pad ? "D-pad Left / Right for more hints" : "Left / Right arrow keys for more hints"},
-                {"TUTORIAL_MOVE_TEXT", "Use " + move + " to walk and strafe. Hold " + key("run") + " to run."},
-                {"TUTORIAL_LOOK_TEXT", look + " to look around."},
-                {"TUTORIAL_AIM_TEXT", "Hold " + aim + " to raise your weapon. " + look + " to aim at the power box. Press " + fire + " to fire."},
-                {"TUTORIAL_FIRE_TEXT", "Press " + fire + " with your weapon raised to fire. Target enemy's limbs to kill them quickly."},
-                {"TUTORIAL_MELEE_TEXT", "Get close to the Power Box, press " + use + " to open it and press " + key("melee") + " to swing your Plasma Saw."},
-                {"TUTORIAL_PLASMA_SAW_TEXT", "Press " + key("melee") + " to swing the Plasma Saw."},
-                {"TUTORIAL_STOMP_TEXT", "Get close to the stomp box and press " + key("stomp") + " to smash it open."},
-                {"TUTORIAL_QUICK_TURN_TEXT", "Press " + key("quick_turn") + " to quickly turn 180 degrees."},
-                {"TUTORIAL_RELOAD_TEXT", "Press " + key("reload") + " to reload weapon."},
-                {"TUTORIAL_STASIS_TEXT", "While aiming, press " + key("stasis") + " to fire a stasis blast at the door."},
-                {"TUTORIAL_KINESIS_TEXT", "Press " + use + " near an object to use kinesis. Aim and press " + fire + " to launch the object."},
-                {"TUTORIAL_LOCATOR_TEXT", "Press " + key("locator") + " to access your locator."},
-                {"TUTORIAL_WEAPON_SELECT_TEXT", std::string(pad ? "Use the D-pad" : "Press 1-4 or use the mouse wheel") + " to select a weapon. " + rig + " opens the RIG."},
-                {"TUTORIAL_ALT_FIRE_TEXT", "Outside Zero-G, aim and press " + alt + " to switch fire modes."},
-                {"TUTORIAL_ALT_FIRE_PC_TEXT", "Outside Zero-G, aim and press " + alt + " to switch fire modes."},
-                {"TUTORIAL_TILT_BUTTON", "Outside Zero-G, aim and press " + alt + " to switch fire modes."},
-                {"TUTORIAL_ZERO_G_JUMP_TEXT", "Aim at a walkable surface and press " + key("jump") + " to perform a Zero-G jump."},
-                {"TUTORIAL_BENCH_TEXT", "Approach the Bench and press " + use + " to access the upgrade menu. Upgrading your RIG and weapons with Power Nodes is vital!"},
-                {"TUTORIAL_STORE_TEXT", "Approach the Store and press " + use + " to go shopping. You can buy new suits, ammo and extra Power Nodes."},
-                {"TUTORIAL_CORER_TEXT", "Press " + fire + " to fire four sheets of supercharged plasma."},
-                {"TUTORIAL_CORER_BEAM_TEXT", look + " to direct the concentrated plasma beam."},
-                {"TUTORIAL_REMOTE_SAW_TEXT", look + " to steer the remote saw"},
-                {"TUTORIAL_SAW_SHOT_TEXT", "Press " + fire + " to fire a powerful high velocity saw blade."},
-                {"LOADING_TIP_02", "Outside Zero-G, aim and press " + alt + " to switch fire modes."},
-                {"LOADING_TIP_06", "Press " + use + " rapidly if a Swarm attaches to you to kill them."},
-                {"LOADING_TIP_07", "Press " + use + " near an object to use kinesis. Aim and press " + fire + " to launch the object."},
-                {"LOADING_TIP_08", "Press " + key("locator") + " to access your locator."},
-                {"LOADING_TIP_09", "While steering the Ripper's Remote Saw you can press " + fire + " at any time to launch the saw straight ahead."},
-                {"LOADING_TIP_12", "Press " + key("quick_turn") + " to quickly turn 180 degrees."},
-                {"LOADING_TIP_13", "Press " + key("reload") + " to reload your weapon."},
-                {"LOADING_TIP_14", look + " to steer the Corer's secondary fire beam attack."},
-                {"LOADING_TIP_15", "When using the Ripper's secondary fire, press " + fire + " to fire a powerful high velocity saw blade."},
-                {"LOADING_TIP_16", "Press " + key("stasis") + " while aiming to fire a stasis blast. Stasis slows down enemies dramatically for a short period of time."},
-                {"LOADING_TIP_17", std::string(pad ? "Use the D-pad" : "Press 1-4 or use the mouse wheel") + " to select a weapon."},
-                {"LOADING_TIP_18", "In Zero-G, aim at a walkable surface and press " + key("jump") + " to jump."},
-            };
-            int changed = 0;
-            if (pad) {
-                std::lock_guard lk(g_pad_text_lock);
-                for (auto& t : texts) {
-                    add(std::string(t.first) + "_PAD", t.second);
-                    g_pad_text_ids.insert(t.first);
-                    changed++;
-                }
-            }
-            for (u32 k = 0; k < n && !pad; k++) {
-                u8* e = &d[size_t(k) * stride];
-                std::string id = db.string(get<u16>(e + o_id));
-                for (auto& t : texts)
-                    if (id == t.first) put<u16>(e + o_text, db.add_string(t.second)), changed++;
-            }
-            LOGI("strings: %d touch instructions reworded for %s", changed, pad ? "a controller" : "keyboard and mouse");
-        }
         add("OPTIONS_ANTI_ALIASING", lang.label);
         add("PORT_QUIT_GAME", "Quit");
+        add("PORT_CHANGELOG", "Changelog");
+        add("PORT_CHAPTERS", "Chapters");
         add("AA_OFF", lang.off);
         add("AA_2X", "2x");
         add("AA_4X", "4x");
@@ -453,11 +600,7 @@ bool patch_strings(sbin::Database& db, const Lang& lang) {
         add("PORT_LEGACY", "Legacy");
         add("PORT_16X", "16x");
         add("PORT_LOW", "Low");
-        add("PORT_FPS_60", "60");
-        add("PORT_FPS_120", "120");
-        add("PORT_FPS_144", "144");
-        add("PORT_FPS_240", "240");
-        add("PORT_FPS_OFF", "Unlimited");
+        for (int limit : kFpsLimits) add(fps_text_id(limit), limit ? std::to_string(limit) : "Unlimited");
         add("PORT_MEDIUM", "Medium");
         add("PORT_HIGH", "High");
         add("PORT_NATIVE", "Native");
@@ -468,32 +611,51 @@ bool patch_strings(sbin::Database& db, const Lang& lang) {
     return false;
 }
 
-// Text ids that have a controller wording (id + "_PAD" in the string table). While a controller is the
-// device in use, a lookup of one of them is answered with the controller wording.
+std::atomic<bool> g_stomp_prompt{false};  // the HUD is about to draw the stomp prompt (not the saw one)
+// A text lookup, bool getStringIfExists(id, out): the reworded instructions and the names of controller
+// buttons are answered here, with what is bound and plugged in at this moment. (Game and loading threads.)
 void on_get_string(cpu::Ctx& c) {
-    if (!input::using_pad()) return;
-    u32 ws = c.reg(1);
-    if (ws < 0x10000) return;
-    u32 b = mem::r32(ws), e = mem::r32(ws + 4);
+    const u32 ws = c.reg(1), out = c.reg(2);
+    if (ws < 0x10000 || out < 0x10000) return;
+    const u32 b = mem::r32(ws), e = mem::r32(ws + 4);
     if (b < 0x10000 || e <= b || e - b > 96) return;
     std::string id;
     for (u32 p = b; p < e; p += 2) id += char(mem::r16(p));
+    if (id == "SWIPE" && g_stomp_prompt.exchange(false)) id = "SWIPE_STOMP";
+
+    static std::mutex lock;
+    static std::map<std::string, std::string> texts;
+    static std::map<std::string, u32> made;  // text -> the same in the game's memory
+    static int version = -1, pad = -1;
+    static u32 fn_assign = elf::find("_ZN5eastl12basic_stringIwN2im20StringEASTLAllocatorEE6assignEPKwS5_");
     u32 g = 0;
     {
-        std::lock_guard lk(g_pad_text_lock);
-        if (!g_pad_text_ids.count(id)) return;
-        g = g_pad_text_ws[id];
+        std::lock_guard lk(lock);
+        std::string text;
+        if (id.rfind("PORT_KEY_", 0) == 0) {
+            const int code = std::atoi(id.c_str() + 9);
+            if (code < input::kPadCode) return;
+            text = input::code_label(code);
+        } else if (menu_screens::text(id, text)) {  // a menu of the port's on one of the game's screens
+        } else {
+            if (!g_text_english || !fn_assign) return;
+            const int v = input::text_version(), p = input::using_pad();
+            if (v != version || p != pad) texts = prompt_texts(p), version = v, pad = p;
+            auto it = texts.find(id);
+            if (it == texts.end()) return;
+            text = it->second;
+        }
+        u32& m = made[text];
+        if (!m) m = guest::wstring(text);
+        g = m;
     }
-    if (!g) {
-        g = guest::wstring(id + "_PAD");
-        std::lock_guard lk(g_pad_text_lock);
-        g_pad_text_ws[id] = g;
-    }
-    c.set_reg(1, g);
+    if (!g || !fn_assign) return;
+    cpu::call(fn_assign, {out, mem::r32(g), mem::r32(g + 4)});
+    cpu::skip_function(c, 1);
 }
 
 // The tutorial box keeps the text it was given when it opened. Its last title / text ids are remembered,
-// and when the device in use changes the box is given them again, so it shows the other wording at once.
+// and when the device in use or a binding changes the box is given them again, so it shows the other wording at once.
 u32 g_tut = 0, g_tut_vt = 0, fn_set_tut = 0;
 std::string g_tut_title, g_tut_text;
 std::string read_wstring(u32 ws) {
@@ -512,7 +674,7 @@ void on_set_tutorial_text(cpu::Ctx& c) {
 }
 void refresh_tutorial_text() {
     static int last = -1;
-    int pad = input::using_pad() ? 1 : 0;
+    const int pad = input::text_version() * 2 + (input::using_pad() ? 1 : 0);
     if (pad == last) return;
     bool first = last < 0;
     last = pad;
@@ -528,7 +690,7 @@ std::map<std::string, std::shared_ptr<const std::vector<u8>>> g_assets;
 
 // ---------------------------------------------------------------- options panel hooks
 u32 fn_add_toggle = 0, fn_add_slider = 0, fn_set_index = 0, fn_add_option = 0, fn_set_pct = 0, fn_alloc_ctor = 0,
-    fn_wstring_ctor = 0;
+    fn_wstring_ctor = 0, fn_alpha = 0;
 u32 g_panel = 0, g_panel_vtable = 0, g_selector = 0;
 int g_shown_index = -1;
 
@@ -536,6 +698,7 @@ int g_shown_index = -1;
 struct PortWidget {
     u32 w = 0;
     int shown = -1;  // last seen selector index / slider percent
+    float dim = 1;   // faded while it cannot be used
 };
 std::vector<PortWidget> g_port;
 bool g_was_capturing = false;
@@ -599,7 +762,83 @@ void show_binding(PortWidget& pw, int bind) {
     pw.shown = 0;
 }
 
-int mouse_sens() { return std::clamp(settings::get_int("mouse_sensitivity", 100), kSensMin, kSensMax); }
+// ---- what the rows show and set
+struct Setting {
+    const char* name;  // in port_settings.ini
+    int def;
+};
+// (the bindings are kept by input.cpp as bind_... and padbind_...)
+const Setting* setting_of(const std::string& key) {
+    static const std::map<std::string, Setting> all = {
+        {"VOICE", {"voice_volume", -1}},  // percent; -1: as loud as Sound FX
+        {"RENDERER", {"renderer", 0}},    // (a name: native, legacy)
+        {"TEXFILTER", {"anisotropy", 16}}, {"BLOOM", {"bloom", 1}}, {"SHARPEN", {"sharpen", 1}}, {"AO", {"ambient_occlusion", 1}},
+        {"DLIGHTS", {"dynamic_lights", 2}}, {"SPECULAR", {"specular", 2}}, {"SHADOWS", {"shadows", 2}},
+        {"LIGHT_SHADOWS", {"light_shadows", 1}}, {"LIGHT_CONTRAST", {"light_contrast", 2}}, {"VIGNETTE", {"vignette", 1}},
+        {"TEXPACKS", {"texture_packs", 1}}, {"VSYNC", {"vsync", 1}}, {"FPS_LIMIT", {"fps_limit", 60}}, {"SHOW_FPS", {"show_fps", 0}},
+        {"UPDATES", {"check_updates", 1}}, {"MOUSE_SENS", {"mouse_sensitivity", 100}}, {"SMOOTHING", {"mouse_smoothing", 0}},
+        {"FREE_LOOK", {"free_look", 1}}, {"PAD_SENS", {"pad_sensitivity", 100}}};
+    auto it = all.find(key);
+    return it == all.end() ? nullptr : &it->second;
+}
+int value_of(const std::string& key) {
+    const Setting* s = setting_of(key);
+    return s ? settings::get_int(s->name, s->def) : 0;
+}
+
+std::vector<std::string> row_choices(const PortRow& r) {
+    static const std::set<std::string> levels = {"BLOOM", "SHARPEN", "AO", "DLIGHTS", "SPECULAR", "SHADOWS", "LIGHT_CONTRAST"};
+    if (levels.count(r.key)) return {"AA_OFF", "PORT_LOW", "PORT_MEDIUM", "PORT_HIGH"};
+    if (r.key == "RENDERER") return {"PORT_LEGACY", "PORT_NATIVE"};
+    if (r.key == "RESET_BINDS" || r.key == "PAD_RESET") return {"PORT_DASH", "PORT_RESET"};
+    if (r.key == "FPS_LIMIT") {
+        std::vector<std::string> ids;
+        for (int limit : kFpsLimits) ids.push_back(fps_text_id(limit));
+        return ids;
+    }
+    if (r.key == "TEXFILTER") {  // anisotropy levels up to what the GPU offers (native renderer only)
+        std::vector<std::string> ids = {"AA_OFF"};
+        const char* names[] = {"AA_2X", "AA_4X", "AA_8X", "PORT_16X"};
+        for (int lv = 2, i = 0; lv <= render::max_anisotropy() && i < 4; lv *= 2, i++) ids.push_back(names[i]);
+        return ids;
+    }
+    return {"NO", "YES"};
+}
+
+// Sliders: 0..1 maps linearly to these percentages.
+std::pair<int, int> slider_range(const PortRow& r) { return r.key == "VOICE" ? std::pair{0, 100} : std::pair{kSensMin, kSensMax}; }
+
+// The choice (or percentage) the row should show now.
+int row_state(const PortRow& r) {
+    if (r.key == "VOICE" && value_of(r.key) < 0) return std::clamp(int(std::lround(sound::effects_volume() * 100.0f)), 0, 100);
+    if (r.slider) return std::clamp(value_of(r.key), slider_range(r).first, slider_range(r).second);
+    if (!setting_of(r.key)) return 0;  // resets
+    if (r.key == "RENDERER") return render::enabled() ? 1 : 0;
+    const int v = value_of(r.key), last = int(row_choices(r).size()) - 1;
+    if (r.key == "FPS_LIMIT") {
+        for (int i = 0; i <= last; i++)
+            if (kFpsLimits[i] == v) return i;
+        return 1;
+    }
+    if (r.key == "TEXFILTER") {
+        int idx = 0;
+        for (int lv = render::anisotropy(); lv > 1; lv /= 2) idx++;
+        return std::min(idx, last);
+    }
+    return last == 1 ? v != 0 : std::clamp(v, 0, last);
+}
+
+void show_row(const PortRow& r, PortWidget& pw) {
+    if (!pw.w) return;
+    if (r.bind >= 0) return show_binding(pw, r.bind);
+    pw.shown = row_state(r);
+    if (!r.slider) return select(pw.w, pw.shown);
+    const auto [lo, hi] = slider_range(r);
+    float v = float(pw.shown - lo) / float(hi - lo);
+    u32 bits;
+    std::memcpy(&bits, &v, 4);
+    cpu::call(fn_set_pct, {pw.w, bits});
+}
 
 void on_panel_init(cpu::Ctx& c) {
     u32 panel = c.reg(0);
@@ -631,78 +870,8 @@ void on_panel_init(cpu::Ctx& c) {
         auto& pw = g_port[i];
         pw.w = add_widget(panel, r.slider ? fn_add_slider : fn_add_toggle, "BTN_PORT_" + r.key);
         if (!pw.w) continue;
-        if (r.key == "PAD_SENS") {
-            pw.shown = std::clamp(settings::get_int("pad_sensitivity", 100), kSensMin, kSensMax);
-            float v = float(pw.shown - kSensMin) / float(kSensMax - kSensMin);
-            u32 bits;
-            std::memcpy(&bits, &v, 4);
-            cpu::call(fn_set_pct, {pw.w, bits});
-        } else if (r.key == "MOUSE_SENS") {
-            pw.shown = mouse_sens();
-            float v = float(pw.shown - kSensMin) / float(kSensMax - kSensMin);
-            u32 bits;
-            std::memcpy(&bits, &v, 4);
-            cpu::call(fn_set_pct, {pw.w, bits});
-        } else if (r.key == "BLOOM" || r.key == "SHARPEN" || r.key == "AO" || r.key == "DLIGHTS" || r.key == "SPECULAR" || r.key == "SHADOWS" || r.key == "LIGHT_CONTRAST") {  // native renderer only
-            set_options(pw.w, {"AA_OFF", "PORT_LOW", "PORT_MEDIUM", "PORT_HIGH"});
-            pw.shown = r.key == "BLOOM" ? render::bloom() : r.key == "AO" ? render::ao() : r.key == "DLIGHTS" ? render::lights_level() : r.key == "SPECULAR" ? render::specular() : r.key == "SHADOWS" ? render::shadows() : r.key == "LIGHT_CONTRAST" ? render::env_light() : render::sharpen();
-            select(pw.w, pw.shown);
-        } else if (r.key == "FPS_LIMIT") {
-            set_options(pw.w, {"PORT_FPS_60", "PORT_FPS_120", "PORT_FPS_144", "PORT_FPS_240", "PORT_FPS_OFF"});
-            int v = settings::get_int("fps_limit", 60);
-            pw.shown = 0;
-            for (int i = 0; i < 5; i++)
-                if (kFpsLimits[i] == v) pw.shown = i;
-            select(pw.w, pw.shown);
-        } else if (r.key == "VSYNC") {
-            set_options(pw.w, {"NO", "YES"});
-            pw.shown = settings::get_int("vsync", 1) ? 1 : 0;
-            select(pw.w, pw.shown);
-        } else if (r.key == "VIGNETTE") {
-            set_options(pw.w, {"NO", "YES"});
-            pw.shown = render::vignette() ? 1 : 0;
-            select(pw.w, pw.shown);
-        } else if (r.key == "TEXPACKS") {
-            set_options(pw.w, {"NO", "YES"});
-            pw.shown = settings::get_int("texture_packs", 1) ? 1 : 0;
-            select(pw.w, pw.shown);
-        } else if (r.key == "LIGHT_SHADOWS") {
-            set_options(pw.w, {"NO", "YES"});
-            pw.shown = render::light_shadows() ? 1 : 0;
-            select(pw.w, pw.shown);
-        } else if (r.key == "SHOW_FPS") {
-            set_options(pw.w, {"NO", "YES"});
-            pw.shown = settings::get_int("show_fps", 0) ? 1 : 0;
-            select(pw.w, pw.shown);
-        } else if (r.key == "UPDATES") {
-            set_options(pw.w, {"NO", "YES"});
-            pw.shown = settings::get_int("check_updates", 1) ? 1 : 0;
-            select(pw.w, pw.shown);
-        } else if (r.key == "TEXFILTER") {
-            // anisotropy levels up to what the GPU offers (native renderer only)
-            std::vector<std::string> ids = {"AA_OFF"};
-            const char* names[] = {"AA_2X", "AA_4X", "AA_8X", "PORT_16X"};
-            for (int lv = 2, i = 0; lv <= render::max_anisotropy() && i < 4; lv *= 2, i++) ids.push_back(names[i]);
-            set_options(pw.w, ids);
-            int idx = 0;
-            for (int lv = render::anisotropy(); lv > 1; lv /= 2) idx++;
-            pw.shown = std::min(idx, int(ids.size()) - 1);
-            select(pw.w, pw.shown);
-        } else if (r.key == "RENDERER") {
-            set_options(pw.w, {"PORT_LEGACY", "PORT_NATIVE"});
-            pw.shown = render::enabled() ? 1 : 0;
-            select(pw.w, pw.shown);
-        } else if (r.key == "SMOOTHING" || r.key == "FREE_LOOK") {
-            set_options(pw.w, {"NO", "YES"});  // the defaults are Yes, No
-            pw.shown = settings::get_int(r.key == "SMOOTHING" ? "mouse_smoothing" : "free_look", r.key == "FREE_LOOK") ? 1 : 0;
-            select(pw.w, pw.shown);
-        } else if (r.bind >= 0) {
-            show_binding(pw, r.bind);
-        } else {  // reset
-            set_options(pw.w, {"PORT_DASH", "PORT_RESET"});
-            select(pw.w, 0);
-            pw.shown = 0;
-        }
+        if (!r.slider && r.bind < 0) set_options(pw.w, row_choices(r));
+        show_row(r, pw);
     }
 }
 
@@ -711,8 +880,119 @@ void refresh_bindings() {
         if (port_rows()[i].bind >= 0 && g_port[i].w) show_binding(g_port[i], port_rows()[i].bind);
 }
 
+// Going back out of the options puts the old settings back; the check mark keeps the new ones. The game does
+// that for its own rows, and this for the port's: `g_before` is what was set when the window opened.
+std::map<std::string, std::string> g_before;
+bool g_before_known = false;
+bool set_in_options(const std::string& key) {
+    if (key == "msaa" || key.rfind("bind_", 0) == 0 || key.rfind("padbind_", 0) == 0) return true;
+    for (auto& r : port_rows())
+        if (const Setting* s = setting_of(r.key); s && key == s->name) return true;
+    return false;
+}
+bool g_before_native = false;
+void options_opened() { g_before_known = true, g_before = settings::all(), g_before_native = render::enabled(); }
+void options_cancelled() {
+    if (!g_before_known) return;
+    settings::put_back(g_before, set_in_options);
+    render::set_enabled(g_before_native);
+    apply_settings();
+    input::reload_bindings();
+    const int samples = settings::get_int("msaa", 4);
+    if (samples != hle::msaa_samples()) hle::set_msaa(samples);
+    if (g_selector) select(g_selector, g_shown_index = choice_for_samples(hle::msaa_samples()));
+    for (size_t i = 0; i < g_port.size(); i++) show_row(port_rows()[i], g_port[i]);
+    LOGI("options: left without the check mark, settings put back");
+}
+// Settings::getSFXVolume(): the game asks for it in both menus only where it puts its own settings back
+void on_get_sfx_volume(cpu::Ctx& c) {
+    const u32 self = c.reg(0), from = c.lr() - mem::ELF_BASE;
+    if (from != 0xd2c44 && from != 0x74b24) return;
+    options_cancelled();
+    c.set_reg(0, self);
+}
+
+// Rows that only do something in the Native renderer. With the Legacy one they are switched off (the
+// game's Selector ignores its events then, so neither the mouse nor the highlight can use it) and faded.
+bool native_only(const PortRow& r) {
+    static const std::set<std::string> keys = {"TEXFILTER", "BLOOM", "SHARPEN", "AO", "DLIGHTS", "SPECULAR", "SHADOWS",
+                                               "LIGHT_SHADOWS", "LIGHT_CONTRAST", "VIGNETTE"};
+    return keys.count(r.key) != 0;
+}
+
+// The options screen's animation (OptionsUIAnimator) fades the game's own rows one after the other: each takes 1/n
+// of the time, the last ones leave first. It knows them by name, so the port's rows follow the same clock here, by
+// their place on the page, without joining the list (60 more would make every row's turn too short to see).
+u32 g_window = 0, g_window_ticks = 0;  // options window seen recently (its events run every frame)
+int g_cur_page = 1;                    // page the window is on
+u32 g_fader = 0;            // the options screen's FadeUIAnimator
+bool g_fade_out = false;
+float g_fade_rows = 1e9f;   // how many rows have had their turn
+Uint32 g_fade_ms = 0;
+float row_fade(float slot) {
+    const float k = std::clamp(g_fade_out ? g_fade_rows - (11.0f - slot) : g_fade_rows - slot, 0.0f, 1.0f);
+    return g_fade_out ? 1 - k : k;
+}
+std::map<std::string, u32> g_row_layouts;  // the rows of the pane on screen, by name: label, bar and control
+void set_alpha(u32 layout, float alpha) {
+    u32 bits;
+    std::memcpy(&bits, &alpha, 4);
+    if (fn_alpha && layout && mem::r32(layout + 0x24) != bits) cpu::call(fn_alpha, {layout, bits});
+}
+// The whole row at `fade`, its control (widget w) at `dim` of that
+void set_row_alpha(const std::string& name, u32 w, float fade, float dim) {
+    if (auto it = g_row_layouts.find(name); it != g_row_layouts.end()) set_alpha(it->second, fade);
+    if (const u32 sub = w ? mem::r32(w + 0x38) : 0) set_alpha(mem::r32(sub + 0x6c), fade * dim);
+}
+void fade_port_rows() {
+    if (!g_panel || g_port.size() != port_rows().size()) return;
+    const float top = g_window && g_cur_page > kGamePages ? -float(s32(mem::r32(g_window + 0xa0))) / kRowPitch : 0;
+    for (size_t i = 0; i < g_port.size(); i++) {
+        const auto& r = port_rows()[i];
+        const float slot = r.page == kPageGeneral ? 1.5f : std::clamp(float(r.row) - (r.page == g_cur_page ? top : 0), 0.0f, 9.0f);
+        set_row_alpha("BTN_PORT_" + r.key, g_port[i].w, row_fade(slot), g_port[i].dim);
+    }
+    set_row_alpha("BTN_ANTI_ALIASING", g_selector, row_fade(0), 1);
+}
+// End of OptionsUIAnimator's constructor: r4 = the animator, sp+0x298 = the pane's WINDOW_CONTENT
+void on_options_animator(cpu::Ctx& c) {
+    static const u32 fn_id = elf::find("_ZN2im6layout6Entity5getIdEv");
+    g_fader = mem::r32(c.reg(4) + 0x3c);
+    g_row_layouts.clear();
+    const u32 content = mem::r32(c.sp() + 0x298), layout = content ? mem::r32(content + 0x6c) : 0;
+    if (!layout || !fn_id) return;
+    for (u32 p = mem::r32(layout), e = mem::r32(layout + 4); p < e; p += 12) {
+        const u32 entity = mem::r32(p);
+        const std::string name = read_wstring(cpu::call(fn_id, {entity}));
+        if (name.rfind("BTN_PORT_", 0) == 0 || name == "BTN_ANTI_ALIASING") g_row_layouts[name] = mem::r32(entity + 0x6c);
+    }
+    LOGD("options: %zu port rows to fade", g_row_layouts.size());
+}
+void fade_step(u32 self, int ms) {
+    if (self != g_fader) return;
+    const int total = s32(mem::r32(self + 0x14)), at = std::min(total, s32(mem::r32(self + 0x18)) + ms);
+    g_fade_out = mem::r32(self + 4) == 1;
+    g_fade_rows = 12.0f * float(at) / float(std::max(1, total));
+    g_fade_ms = SDL_GetTicks();
+    fade_port_rows();
+}
+void on_fade_start(cpu::Ctx& c) { fade_step(c.reg(0), -s32(mem::r32(c.reg(0) + 0x18))); }
+void on_fade_update(cpu::Ctx& c) { fade_step(c.reg(0), s32(c.reg(1))); }
+
+void lock_native_rows() {
+    const bool on = render::enabled();
+    for (size_t i = 0; i < port_rows().size(); i++) {
+        const u32 w = g_port[i].w;
+        if (!w || !native_only(port_rows()[i]) || (mem::r8(w + 0x24) != 0) == on) continue;
+        mem::w8(w + 0x24, on ? 1 : 0);
+        g_port[i].dim = on ? 1.0f : 0.3f;
+        fade_port_rows();
+    }
+}
+
 // Polls the port rows (main thread, once per frame).
 void poll_port_rows() {
+    if (!g_fade_out && g_fade_rows < 12 && SDL_GetTicks() - g_fade_ms > 1500) g_fade_rows = 12, fade_port_rows();  // (cut short)
     bool capturing = input::capturing();
     if (g_was_capturing && !capturing) refresh_bindings();  // bound (others may have swapped) or cancelled
     g_was_capturing = capturing;
@@ -724,65 +1004,34 @@ void poll_port_rows() {
             float v;
             u32 bits = mem::r32(pw.w + 0x88);
             std::memcpy(&v, &bits, 4);
-            int pct = kSensMin + int(std::lround(std::clamp(v, 0.0f, 1.0f) * float(kSensMax - kSensMin)));
+            const auto [lo, hi] = slider_range(r);
+            int pct = lo + int(std::lround(std::clamp(v, 0.0f, 1.0f) * float(hi - lo)));
             if (pct != pw.shown) {
                 pw.shown = pct;
-                settings::set_int(r.key == "PAD_SENS" ? "pad_sensitivity" : "mouse_sensitivity", pct);
+                settings::set_int(setting_of(r.key)->name, pct);
+                apply_settings();
+            } else if (r.key == "VOICE" && value_of(r.key) < 0 && row_state(r) != pw.shown) {
+                show_row(r, pw);  // (follows Sound FX until it is moved itself)
             }
             continue;
         }
         int idx = selected(pw.w);
+        if (r.key == "RENDERER" && idx == pw.shown && idx != (render::enabled() ? 1 : 0))
+            select(pw.w, idx = pw.shown = render::enabled() ? 1 : 0);  // (switched with F8)
         if (idx == pw.shown) continue;
         pw.shown = idx;
-        if (r.key == "SMOOTHING") {
-            settings::set_int("mouse_smoothing", idx ? 1 : 0);
-        } else if (r.key == "FREE_LOOK") {
-            settings::set_int("free_look", idx ? 1 : 0);
-        } else if (r.key == "BLOOM") {
-            render::set_bloom(idx);
-            settings::set_int("bloom", render::bloom());
-        } else if (r.key == "SHARPEN") {
-            render::set_sharpen(idx);
-            settings::set_int("sharpen", render::sharpen());
-        } else if (r.key == "LIGHT_CONTRAST") {
-            render::set_env_light(idx);
-            settings::set_int("light_contrast", render::env_light());
-        } else if (r.key == "VSYNC") {
-            settings::set_int("vsync", idx ? 1 : 0);
-            SDL_GL_SetSwapInterval(idx ? 1 : 0);
-        } else if (r.key == "VIGNETTE") {
-            render::set_vignette(idx != 0);
-            settings::set_int("vignette", idx ? 1 : 0);
-        } else if (r.key == "TEXPACKS") {  // (textures are replaced as they load: takes effect at the next start)
-            settings::set_int("texture_packs", idx ? 1 : 0);
-        } else if (r.key == "LIGHT_SHADOWS") {
-            render::set_light_shadows(idx != 0);
-            settings::set_int("light_shadows", idx ? 1 : 0);
-        } else if (r.key == "SHADOWS") {
-            render::set_shadows(idx);
-            settings::set_int("shadows", render::shadows());
-        } else if (r.key == "SPECULAR") {
-            render::set_specular(idx);
-            settings::set_int("specular", render::specular());
-        } else if (r.key == "DLIGHTS") {
-            render::set_lights(idx);
-            settings::set_int("dynamic_lights", render::lights_level());
-        } else if (r.key == "AO") {
-            render::set_ao(idx);
-            settings::set_int("ambient_occlusion", render::ao());
-        } else if (r.key == "FPS_LIMIT") {
-            settings::set_int("fps_limit", kFpsLimits[std::clamp(idx, 0, 4)]);
-        } else if (r.key == "SHOW_FPS") {
-            settings::set_int("show_fps", idx ? 1 : 0);
-        } else if (r.key == "UPDATES") {  // (takes effect at the next start)
-            settings::set_int("check_updates", idx ? 1 : 0);
+        if (r.key == "FPS_LIMIT") {
+            settings::set_int("fps_limit", kFpsLimits[std::clamp(idx, 0, int(std::size(kFpsLimits)) - 1)]);
         } else if (r.key == "TEXFILTER") {
-            render::set_anisotropy(1 << idx);
-            settings::set_int("anisotropy", render::anisotropy());
+            settings::set_int("anisotropy", 1 << idx);
+            apply_settings();
         } else if (r.key == "RENDERER") {
             if (render::available()) render::set_enabled(idx == 1);
             settings::set_string("renderer", render::enabled() ? "native" : "legacy");
             if (!render::enabled() && idx == 1) { select(pw.w, 0); pw.shown = 0; }  // not available
+        } else if (const Setting* s = setting_of(r.key)) {
+            settings::set_int(s->name, idx);
+            apply_settings();  // (texture packs and the update check: at the next start)
         } else if (r.bind >= 0) {
             if (idx == 1 && !capturing) {
                 input::begin_capture(r.bind);
@@ -831,8 +1080,7 @@ void on_panel_width(cpu::Ctx& c) {
 // OptionsWindow::onEvent while not already snapping (+0xbc mode 0): the game's logic for any
 // page count. A drag of more than 49 units past the current page snaps to the next/previous.
 std::atomic<u32> g_loading_wait_ticks{0};  // LayerLoadingWait seen updating
-u32 g_window = 0, g_window_ticks = 0;  // options window seen recently (its events run every frame)
-int g_cur_page = 1;                    // page the window is on
+int g_window_frames = 100;                // frames since the window had an event
 u32 g_label_str = 0;                   // the page label's format string (guest wide string, 48 chars)
 
 void set_page_label(int page) {
@@ -855,6 +1103,8 @@ void set_panel_height(u32 win, int page) {
 
 void on_window_event(cpu::Ctx& c) {
     u32 win = c.reg(0), ev = c.reg(1);
+    if (win != g_window || g_window_frames > 3) options_opened();
+    g_window_frames = 0;
     g_window = win;
     g_window_ticks = SDL_GetTicks();
     if (mem::r32(win + 0xbc) != 0) return;  // snapping animation: the game's own code
@@ -1087,9 +1337,25 @@ void on_sector_found(cpu::Ctx& c) {
     if (best) c.set_reg(0, best);
 }
 
+// The rooms are searched from the one the player is in, through the doors in view. The camera hangs behind
+// the player and can be in the room next door, whose walls then vanished when the door between was not in
+// view (most noticeable on wide screens). So the camera's own room is searched first. Hooked before the
+// call of updateViewCullingInternal: r6 = PortalCulling, r4 = shared_ptr<CameraController>*, r5 = Frustum.
+void on_view_culling(cpu::Ctx& c) {
+    static u32 fn_internal = mem::ELF_BASE + 0x43844, fn_contains = elf::find("_ZNK6Sector13containsPointERK9btVector3");
+    const u32 pc = c.reg(6), camera = mem::r32(c.reg(4));
+    if (!camera || !fn_contains) return;
+    for (u32 q = mem::r32(pc + 0x14), e = mem::r32(pc + 0x18); q < e; q += 4) {
+        const u32 sector = mem::r32(q);
+        if (sector == mem::r32(pc + 0x24) || !(cpu::call(fn_contains, {sector, camera + 8}) & 0xff)) continue;  // (+8: its position)
+        cpu::call(fn_internal, {pc, c.reg(4), sector, c.reg(5)});
+    }
+}
+
 void on_panel_delete(cpu::Ctx& c) {
     if (c.reg(0) != g_panel) return;
-    g_panel = g_selector = 0;
+    g_panel = g_selector = g_fader = 0;
+    g_row_layouts.clear();
     g_port.clear();
     input::begin_capture(-1);
 }
@@ -1100,6 +1366,7 @@ void set_level_override(const std::string& id) { g_level_override = id; }
 
 bool options_page(int dir) { return window_open() && turn_page(g_window, dir); }
 bool options_open() { return window_open(); }
+bool options_closing() { return window_open() && g_fader && g_fade_out; }
 bool loading_wait() { return g_loading_wait_ticks && SDL_GetTicks() - g_loading_wait_ticks < 200; }
 
 // Mouse wheel over the options window: scrolls a category page.
@@ -1120,7 +1387,7 @@ bool options_click(float x, float y) {
     if (!window_open()) return false;
     // the arrows beside "//Options" in the window header (decoration in the game's layout), in
     // layout units from the top centre of the screen
-    float k = std::min(g_config.screen_w / 480.0f, g_config.screen_h / 320.0f);
+    float k = g_config.screen_h / 320.0f;
     float lx = (x - g_config.screen_w * 0.5f) / k, ly = y / k;
     if (ly < 15 || ly > 58) return false;
     if (lx > -205 && lx < -150) return turn_page(g_window, -1), true;
@@ -1131,18 +1398,23 @@ bool options_click(float x, float y) {
 std::shared_ptr<const std::vector<u8>> asset(const std::string& path) {
     std::string p = path;
     while (!p.empty() && p[0] == '/') p.erase(0, 1);
+    const bool sounds = p == "published/sounds/soundBase.sb";
     bool layouts = p == "published/layoutdata/layouts.xml.sb";
     const Lang* lang = nullptr;
     for (auto& l : kLangs)
         if (p == std::string("published/stringdata/") + l.dir + "/deadspace.bin") lang = &l;
-    if (!layouts && !lang) return nullptr;
+    if (!layouts && !lang && !sounds) return nullptr;
+    if (lang) g_text_english = std::string(lang->dir) == "en-us";
 
     std::lock_guard lk(g_asset_lock);
     auto it = g_assets.find(p);
     if (it != g_assets.end()) return it->second;
     std::shared_ptr<const std::vector<u8>> result;
     sbin::Database db;
-    if (db.parse(read_file(hle::g_assets_dir + "/" + p))) {
+    if (sounds) {
+        if (auto v = sound_links::repair(read_file(hle::g_assets_dir + "/" + p)); !v.empty())
+            result = std::make_shared<const std::vector<u8>>(std::move(v));
+    } else if (db.parse(read_file(hle::g_assets_dir + "/" + p))) {
         bool ok = layouts ? patch_layouts(db) : patch_strings(db, *lang);
         if (ok) result = std::make_shared<const std::vector<u8>>(db.serialize());
     }
@@ -1160,6 +1432,7 @@ void install() {
     fn_set_index = elf::find("_ZN8Selector16setSelectedIndexEi");
     fn_add_option = elf::find("_ZN8Selector9addOptionERKNS_6OptionE");
     fn_set_pct = elf::find("_ZN6Slider11setSlidePctEf");
+    fn_alpha = elf::find("_ZN2im6layout6Layout14setAlphaFactorEf");
     fn_alloc_ctor = elf::find("_ZN2im20StringEASTLAllocatorC1EPKc");
     fn_wstring_ctor = elf::find("_ZN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEC1EPKwRKS2_");
     u32 init = elf::find("_ZN12OptionsPanel4initEffff");
@@ -1174,11 +1447,20 @@ void install() {
     cpu::hook_entry(init, "OptionsPanel::init", on_panel_init);
     cpu::hook_entry(del, "OptionsPanel::~OptionsPanel", on_panel_delete);
     install_paging();
+    if (mem::r32(mem::ELF_BASE + 0x1e8910) == 0xe1a00004 && cpu::hook_entry(mem::ELF_BASE + 0x1e8910, "OptionsUIAnimator::OptionsUIAnimator (end)", on_options_animator)) {
+        cpu::hook_entry(elf::find("_ZN14FadeUIAnimator8initAnimEv"), "FadeUIAnimator::initAnim", on_fade_start);
+        cpu::hook_entry(elf::find("_ZN14FadeUIAnimator6updateEi"), "FadeUIAnimator::update", on_fade_update);
+    } else
+        LOGW("options: the port's rows will not fade");
+    if (u32 f = elf::find("_ZNK8Settings12getSFXVolumeEv"))
+        cpu::hook_entry(f, "Settings::getSFXVolume", on_get_sfx_volume);
     fn_set_tut = elf::find("_ZN12TutorialAnim15setTutorialTextERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEES6_");
     if (fn_set_tut) cpu::hook_entry(fn_set_tut, "TutorialAnim::setTutorialText", on_set_tutorial_text);
     if (u32 f = elf::find("_ZNK2im11StringTable17getStringIfExistsERKN5eastl12basic_stringIwNS_20StringEASTLAllocatorEEERS4_")) {
-        if (!cpu::hook_entry(f, "im::StringTable::getStringIfExists", on_get_string)) LOGW("controller prompts: cannot hook the text lookup");
+        if (!cpu::hook_entry(f, "im::StringTable::getStringIfExists", on_get_string)) LOGW("prompts: cannot hook the text lookup");
     }
+    if (u32 f = elf::find("_ZN3Hud24renderHUDStompSlashSwipeERN2im14SpriteGraphicsE"))  // Hud +0x220: a stomp
+        cpu::hook_entry(f, "Hud::renderHUDStompSlashSwipe", [](cpu::Ctx& c) { g_stomp_prompt = mem::r8(c.reg(0) + 0x220) != 0; });
     // the loading screen that waits for a tap: noted while it runs, so any key can stand in for the tap
     if (u32 f = elf::find("_ZN16LayerLoadingWait6updateEi"))
         cpu::hook_entry(f, "LayerLoadingWait::update", [](cpu::Ctx&) { g_loading_wait_ticks = SDL_GetTicks(); });
@@ -1187,9 +1469,11 @@ void install() {
     // PortalCulling::updateViewCulling, after its updateCurrentSector call (this exact build)
     if (elf::find("_ZN13PortalCulling17updateViewCullingERKN5eastl10shared_ptrI16CameraControllerNS0_9allocatorENS0_"
                   "17smart_ptr_deleterIS2_EEEE") == mem::ELF_BASE + 0x44f0c &&
-        mem::r32(mem::ELF_BASE + 0x44fd8) == 0xE3500000 && mem::r32(mem::ELF_BASE + 0x44fdc) == 0xE5860024)
+        mem::r32(mem::ELF_BASE + 0x44fd8) == 0xE3500000 && mem::r32(mem::ELF_BASE + 0x44fdc) == 0xE5860024) {
         cpu::hook_entry(mem::ELF_BASE + 0x44fd8, "PortalCulling::updateViewCulling (sector)", on_sector_found);
-    else
+        if (mem::r32(mem::ELF_BASE + 0x44ff8) == 0xE1A00006 && mem::r32(mem::ELF_BASE + 0x44ffc) == 0xE1A01004)
+            cpu::hook_entry(mem::ELF_BASE + 0x44ff8, "PortalCulling::updateViewCulling (search)", on_view_culling);
+    } else
         LOGW("culling: updateViewCulling not as expected; lost-room fallback disabled");
 }
 
@@ -1203,16 +1487,35 @@ void draw_scrollbar() {
     float content = page_height(g_cur_page);
     if (content <= r[3] + 1.0f) return;
     // window layouts sit in a 480-unit frame centred on the (wider) screen
-    float k = std::min(g_config.screen_w / 480.0f, g_config.screen_h / 320.0f), margin = (g_config.screen_w / k - 480.0f) * 0.5f;
+    float k = g_config.screen_h / 320.0f, margin = (g_config.screen_w / k - 480.0f) * 0.5f;
     float scroll = std::clamp(-float(s32(mem::r32(g_window + 0xa0))), 0.0f, content - r[3]);
     float tx = (margin + 240.0f + 158.0f) * k,  // just inside the window frame's right edge
            ty = (r[1] + 2.0f) * k, tw = 3.5f * k, th = (r[3] - 4.0f) * k;
     float thumb = std::max(th * r[3] / content, 10.0f * k), ty2 = ty + (th - thumb) * scroll / (content - r[3]);
+    hle::overlay_alpha(row_fade(9));
     hle::overlay_rect(tx, ty, tw, th, 0x0c2a3ec0u);        // track
     hle::overlay_rect(tx, ty2, tw, thumb, 0x8fdcffffu);    // thumb
+    hle::overlay_alpha(1);
+}
+
+void apply_settings() {
+    if (render::available()) {
+        render::set_anisotropy(value_of("TEXFILTER"));
+        render::set_bloom(value_of("BLOOM"));
+        render::set_sharpen(value_of("SHARPEN"));
+        render::set_ao(value_of("AO"));
+        render::set_lights(value_of("DLIGHTS"));
+        render::set_specular(value_of("SPECULAR"));
+        render::set_shadows(value_of("SHADOWS"));
+        render::set_light_shadows(value_of("LIGHT_SHADOWS") != 0);
+        render::set_vignette(value_of("VIGNETTE") != 0);
+        render::set_env_light(value_of("LIGHT_CONTRAST"));
+    }
+    sound::set_voice_volume(float(value_of("VOICE")) / 100.0f);
 }
 
 void frame() {
+    g_window_frames++;
     refresh_tutorial_text();
     draw_scrollbar();
     if (!g_selector) return;
@@ -1222,6 +1525,7 @@ void frame() {
         return;
     }
     poll_port_rows();
+    lock_native_rows();
     int idx = selected(g_selector);
     if (idx == g_shown_index) return;
     g_shown_index = idx;

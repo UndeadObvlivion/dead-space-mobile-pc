@@ -5,12 +5,15 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <span>
 #include <cstring>
 #include <filesystem>
 #include <map>
+#include <thread>
 #include <unordered_map>
 
 #include "log.h"
+#include "texture_codec.h"
 
 namespace fs = std::filesystem;
 
@@ -21,6 +24,7 @@ namespace {
 bool g_enabled = false, g_dump = false;
 std::string g_dump_dir;
 std::map<std::string, std::string> g_files;        // "hhhhhhhh", "hhhhhhhh_n", ... -> path
+std::unordered_map<u64, std::string> g_hd;         // KTX files
 std::unordered_map<unsigned, u32> g_hash_of;       // GL texture -> hash of what the game uploaded
 std::unordered_map<u32, Image> g_colour;           // loaded replacement colour images
 std::unordered_map<u32, char> g_dumped;
@@ -41,6 +45,8 @@ const char* kReadme =
     "  1a2b3c4d.png      colour texture (replaces the game's; any size, same layout)\r\n"
     "\r\n"
     "Textures a pack does not contain stay the game's own.\r\n"
+    "\r\n"
+    "The HD textures of the Reanimated Android version (texture_hd/<16 digits>.ktx) work as well.\r\n"
     "\r\n"
     "PNG only: 8 bits per channel, not interlaced (greyscale, RGB, RGBA or palette).\r\n"
     "Keep a replacement's layout exactly as the original: the game's models map onto it.\r\n"
@@ -77,6 +83,11 @@ bool load_png(const std::string& path, Image& out) {
     u8 buf[65536];
     for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) d.insert(d.end(), buf, buf + n);
     std::fclose(f);
+    return decode_png(d.data(), d.size(), path, out);
+}
+
+bool decode_png(const u8* data, size_t size, const std::string& path, Image& out) {
+    const std::span<const u8> d(data, size);
     static const u8 sig[8] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10};
     if (d.size() < 33 || std::memcmp(d.data(), sig, 8) != 0) return false;
     int w = 0, h = 0, depth = 0, type = 0, interlace = 0;
@@ -178,7 +189,66 @@ bool save_png(const std::string& path, const u8* rgba, int w, int h) {
     return true;
 }
 
-void init(const std::string& base, bool packs_enabled, bool dump) {
+// A KTX (version 1) file's largest picture that fits. ETC1, ETC2 and ATC, which are what the packs have.
+static bool load_ktx(const std::string& path, int max_size, Image& out) {
+    std::FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    std::vector<u8> d;
+    u8 buf[65536];
+    for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) d.insert(d.end(), buf, buf + n);
+    std::fclose(f);
+    static const u8 sig[12] = {0xAB, 'K', 'T', 'X', ' ', '1', '1', 0xBB, 13, 10, 26, 10};
+    auto le32 = [&](size_t at) { return u32(d[at]) | u32(d[at + 1]) << 8 | u32(d[at + 2]) << 16 | u32(d[at + 3]) << 24; };
+    if (d.size() < 68 || std::memcmp(d.data(), sig, 12) != 0 || le32(12) != 0x04030201) return false;
+    const u32 format = le32(28), levels = std::max(1u, le32(56));
+    u32 w = le32(36), h = std::max(1u, le32(40));
+    if (!w || w > 16384 || h > 16384 || le32(44) > 1 || le32(48) > 1 || le32(52) != 1 || levels > 15) return false;
+    size_t at = 64 + size_t(le32(60));
+    for (u32 l = 0; l < levels; l++, w = std::max(1u, w / 2), h = std::max(1u, h / 2)) {
+        if (at + 4 > d.size()) return false;
+        const size_t size = le32(at), need = texcodec::data_size(format, int(w), int(h));
+        at += 4;
+        if (!need || size < need || size > d.size() - at) return false;
+        if (int(w) <= max_size && int(h) <= max_size) {
+            // strips of whole blocks, on a few threads: these are large, and a level loads dozens
+            const size_t row = texcodec::data_size(format, int(w), 4);
+            const u32 rows = (h + 3) / 4, n = std::min(8u, rows);
+            out.w = int(w), out.h = int(h);
+            out.px.assign(size_t(w) * h * 4, 0);
+            std::vector<std::thread> work;
+            std::vector<u8> good(n, 0);
+            for (u32 i = 0; i < n; i++)
+                work.emplace_back([&, i] {
+                    const u32 from = rows * i / n, to = rows * (i + 1) / n, y = from * 4, high = std::min(h, to * 4) - y;
+                    const auto px = texcodec::decode(format, &d[at + row * from], int(w), int(high), true);
+                    if (px.size() < size_t(w) * high * 4) return;
+                    std::memcpy(&out.px[size_t(w) * y * 4], px.data(), size_t(w) * high * 4);
+                    good[i] = 1;
+                });
+            for (auto& t : work) t.join();
+            return std::count(good.begin(), good.end(), 1) == int(n);
+        }
+        at += (size + 3) & ~size_t(3);
+    }
+    return false;
+}
+
+bool hd_image(const u8* data, size_t size, int max_size, Image& out) {
+    if (!g_enabled || g_hd.empty() || !data || !size) return false;
+    u64 x = 0xcbf29ce484222325ull;
+    for (size_t i = 0; i < size; i++) x = (x ^ data[i]) * 0x100000001b3ull;
+    const auto f = g_hd.find(x);
+    if (f == g_hd.end()) return false;
+    if (!load_ktx(f->second, max_size, out)) {
+        LOGW("texture pack: %s cannot be used", f->second.c_str());
+        g_hd.erase(f);
+        return false;
+    }
+    LOGD("texture pack: %s (%dx%d)", f->second.c_str(), out.w, out.h);
+    return true;
+}
+
+void init(const std::string& base, const std::string& gamedata, bool packs_enabled, bool dump) {
     g_enabled = packs_enabled;
     const std::string root = base + "mods/textures";
     std::error_code ec;
@@ -195,7 +265,14 @@ void init(const std::string& base, bool packs_enabled, bool dump) {
             }
     }
     g_files.clear();
+    g_hd.clear();
+    auto hd_file = [](const fs::path& p) {
+        const std::string stem = p.stem().string();
+        if (stem.size() == 16 && stem.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos) g_hd[std::strtoull(stem.c_str(), nullptr, 16)] = p.string();
+    };
     if (g_enabled) {
+        for (auto& e : fs::directory_iterator(gamedata + "/texture_hd", ec))
+            if (e.path().extension() == ".ktx") hd_file(e.path());
         std::vector<fs::path> packs;
         for (auto& e : fs::directory_iterator(root, ec))
             if (e.is_directory() && e.path().filename().string().rfind("_", 0) != 0) packs.push_back(e.path());
@@ -207,13 +284,14 @@ void init(const std::string& base, bool packs_enabled, bool dump) {
                 for (char& ch : ext) ch = char(std::tolower(static_cast<unsigned char>(ch)));
                 for (char& ch : stem) ch = char(std::tolower(static_cast<unsigned char>(ch)));
                 if (ext == ".png" && stem.size() >= 8) g_files[stem] = e.path().string();
+                if (ext == ".ktx") hd_file(e.path());
             }
     }
-    LOGI("texture packs: %s, %zu files in %s%s", g_enabled ? "on" : "off", g_files.size(), root.c_str(), g_dump ? " (dumping the game's textures to _dump)" : "");
+    LOGI("texture packs: %s, %zu files in %s and %zu HD textures%s", g_enabled ? "on" : "off", g_files.size(), root.c_str(), g_hd.size(), g_dump ? " (dumping the game's textures to _dump)" : "");
 }
 
 bool packs_enabled() { return g_enabled; }
-int pack_files() { return int(g_files.size()); }
+int pack_files() { return int(g_files.size() + g_hd.size()); }
 
 const Image* on_upload(unsigned tex, const u8* rgba, int w, int h) {
     if (w < 1 || h < 1) return nullptr;

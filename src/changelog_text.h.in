@@ -1,0 +1,3 @@
+// Made by CMake from CHANGELOG.md
+#pragma once
+inline const char kChangelogText[] = R"CHANGELOG(@CHANGELOG_TEXT@)CHANGELOG";

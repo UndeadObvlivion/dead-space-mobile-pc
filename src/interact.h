@@ -14,7 +14,13 @@ namespace interact {
 
 // look_yaw: extra rotation of the view relative to the player's facing (free look orbit).
 // Returns true if something was used. report: log every candidate (F9 / dev "interact").
-bool use(u32 player, u32 world, float look_yaw, bool report);
+enum Want {
+    ANY,
+    CARRYING,  // something is held with kinesis already: only what is in reach and works
+    USE,       // no kinesis (it has a key of its own)
+    KINESIS,   // only kinesis
+};
+bool use(u32 player, u32 world, float look_yaw, bool report, Want want = ANY);
 // Same selection without acting; returns a description of what E would pick.
 std::string preview(u32 player, u32 world, float look_yaw);
 

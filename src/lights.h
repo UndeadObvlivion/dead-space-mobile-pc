@@ -8,6 +8,7 @@
 namespace lights {
 
 void install();           // hooks (before the game runs)
+void world_destroyed(unsigned world);  // the level is being deleted: forget its scene nodes
 void set_trace(bool on);  // dev: log fire / impact / projectile events
 // A light at a point in the game's physics/render space that fades out over life_ms.
 void add(float x, float y, float z, float r, float g, float b, float radius, float life_ms);

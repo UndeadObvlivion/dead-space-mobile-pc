@@ -71,7 +71,7 @@ JValue str(const std::string& s) { return JValue::L(new_local(make_string(s))); 
 struct AudioOut {
     SDL_AudioDeviceID dev = 0;
     int rate = 44100, channels = 2;
-    u32 max_queued = 0;
+    u32 max_queued = 0, most = 0, step = 0;
 };
 AudioOut g_audio;
 std::FILE* g_audio_dump = nullptr;  // debug: raw PCM capture
@@ -85,7 +85,7 @@ void audio_open(int rate, int channels, int buffer_frames) {
     want.freq = rate;
     want.format = AUDIO_S16SYS;
     want.channels = u8(channels);
-    want.samples = 1024;
+    want.samples = 512;
     g_audio.dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
     if (!g_audio.dev) {
         LOGE("SDL_OpenAudioDevice failed: %s", SDL_GetError());
@@ -93,8 +93,12 @@ void audio_open(int rate, int channels, int buffer_frames) {
     }
     g_audio.rate = rate;
     g_audio.channels = channels;
-    // allow ~3 game buffers of latency before write() blocks
-    g_audio.max_queued = u32(std::max(buffer_frames, 1024) * channels * 2 * 3);
+    // How much sound may wait before write() blocks: this is how late every sound is heard. Little at first
+    // (about 45 ms); each time the device runs dry it may be a little more, up to three game buffers.
+    const u32 frame = u32(channels) * 2;
+    g_audio.max_queued = 1536 * frame;
+    g_audio.step = 512 * frame;
+    g_audio.most = u32(std::max(buffer_frames, 1024)) * frame * 3;
     LOGI("audio: %d Hz, %d ch, game buffer %d frames", rate, channels, buffer_frames);
 }
 
@@ -321,13 +325,16 @@ void register_java_classes() {
         static u64 last_return = 0, busy = 0, writes = 0, underruns = 0;
         u64 t_in = SDL_GetPerformanceCounter();
         if (last_return) busy += t_in - last_return;
-        if (SDL_GetQueuedAudioSize(g_audio.dev) == 0 && writes > 10) underruns++;
+        if (SDL_GetQueuedAudioSize(g_audio.dev) == 0 && writes > 10) {
+            underruns++;
+            g_audio.max_queued = std::min(g_audio.max_queued + g_audio.step, g_audio.most);
+        }
         while (SDL_GetQueuedAudioSize(g_audio.dev) > g_audio.max_queued && !g_quit)
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         SDL_QueueAudio(g_audio.dev, mem::host(arr->data + off * es), n * es);
         if (++writes % 1000 == 0) {
-            LOGI("audio: %llu underruns so far, game mixes a %u-sample buffer in %.2f ms on average",
-                 (unsigned long long)underruns, n, busy * 1000.0 / SDL_GetPerformanceFrequency() / 1000);
+            LOGI("audio: %llu underruns so far, up to %u bytes waiting, game mixes a %u-sample buffer in %.2f ms on average",
+                 (unsigned long long)underruns, g_audio.max_queued, n, busy * 1000.0 / SDL_GetPerformanceFrequency() / 1000);
             busy = 0;
         }
         last_return = SDL_GetPerformanceCounter();

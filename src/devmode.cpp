@@ -37,6 +37,8 @@
 #include <sstream>
 #include <vector>
 
+#include <SDL.h>
+
 #include "console.h"
 #include "cpu.h"
 #include "elf_loader.h"
@@ -48,6 +50,7 @@
 #include "debugview.h"
 #include "settings.h"
 #include "menu_nav.h"
+#include "new_game.h"
 #include "sound.h"
 #include "render/native.h"
 #include "interact.h"
@@ -185,6 +188,8 @@ void run(const std::string& line) {
         g_waitfor_name = g_waitfor == "button" ? arg(2) : "";
         g_waitfor_left = std::stoi(arg(g_waitfor == "button" ? 3 : 2, "60000"));
         g_waitfor_frames = int(SDL_GetTicks());
+    } else if (c == "saveinfo") {  // saveinfo: the current slot's level, difficulty and so on
+        out(new_game::describe());
     } else if (c == "tapbtn") {  // tapbtn NAME: taps the middle of that menu button
         for (auto& b : menu_nav::usable_buttons())
             if (b.name == arg(1)) {
@@ -340,7 +345,26 @@ void run(const std::string& line) {
             }
         if (e.type) SDL_PushEvent(&e);
         else out("error: unknown controller input " + n);
+    } else if (c == "fakepad") {  // fakepad VENDOR PRODUCT (hex): plugs in a pretend controller; fakepad N BUTTON 1|0; fakepad N off
+        static std::vector<SDL_Joystick*> pads;
+        if (arg(1, "").size() > 2) {
+            SDL_VirtualJoystickDesc d{};
+            d.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION, d.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER;
+            d.naxes = SDL_CONTROLLER_AXIS_MAX, d.nbuttons = SDL_CONTROLLER_BUTTON_MAX;
+            d.vendor_id = Uint16(std::stoul(arg(1, "0"), nullptr, 16)), d.product_id = Uint16(std::stoul(arg(2, "0"), nullptr, 16));
+            d.name = "Pretend controller";
+            const int i = SDL_JoystickAttachVirtualEx(&d);
+            pads.push_back(i < 0 ? nullptr : SDL_JoystickOpen(i));
+            out(fmt("pretend controller %zu: %s", pads.size() - 1, pads.back() ? "in" : SDL_GetError()));
+        } else if (const size_t n = std::stoul(arg(1, "0")); n < pads.size() && pads[n]) {
+            if (arg(2, "") == "off") {
+                for (int i = 0; i < SDL_NumJoysticks(); i++)
+                    if (SDL_JoystickGetDeviceInstanceID(i) == SDL_JoystickInstanceID(pads[n])) SDL_JoystickDetachVirtual(i);
+                SDL_JoystickClose(pads[n]), pads[n] = nullptr;
+            } else SDL_JoystickSetVirtualButton(pads[n], std::stoi(arg(2, "0")), Uint8(std::stoi(arg(3, "1"))));
+        }
     } else if (c == "usingpad") {
+        if (a.size() > 1) input::set_test_family(std::stoi(arg(1)));
         out(input::using_pad() ? "controller" : "keyboard");
     } else if (c == "grab") {  // grab: the player's grab state
         out("grab state " + std::to_string(input::grab()));
@@ -352,8 +376,9 @@ void run(const std::string& line) {
     } else if (c == "shownodes") {  // shownodes X Z [RADIUS]: un-hide animated level nodes there (e.g. alarm beacons)
         float x = std::stof(arg(1)), z = std::stof(arg(2)), r = std::stof(arg(3, "1"));
         game_job([=](u32) { out("shown " + std::to_string(lights::debug_show_nodes(x, z, r))); });
-    } else if (c == "fpslimit") {  // fpslimit N: frame rate limit (0 = unlimited)
+    } else if (c == "fpslimit") {  // fpslimit N [VSYNC]: frame rate limit (0 = unlimited)
         settings::set_int("fps_limit", std::stoi(arg(1, "60")));
+        if (a.size() > 2) settings::set_int("vsync", std::stoi(arg(2)));
     } else if (c == "vertexlight") {  // vertexlight 0|1|2: painted vertex lighting normal / hidden / alone
         render::set_vertex_color_debug(std::stoi(arg(1, "1")));
     } else if (c == "glowgain") {  // glowgain N: brightness of door / screen glow lights (0 = off)
@@ -419,8 +444,8 @@ void run(const std::string& line) {
     } else if (c == "pos") {
         game_job([](u32 pl) {
             objs::Vec3 p = objs::pos(pl), f = objs::facing(pl);
-            out(fmt("player %.2f %.2f %.2f facing %.2f %.2f %.2f yaw %.1f", p.x, p.y, p.z, f.x, f.y, f.z,
-                    objs::yaw_of(f) * 180 / kPi));
+            out(fmt("player %.2f %.2f %.2f facing %.2f %.2f %.2f yaw %.1f at %u ms", p.x, p.y, p.z, f.x, f.y, f.z,
+                    objs::yaw_of(f) * 180 / kPi, SDL_GetTicks()));
         });
     } else if (c == "tp") {
         std::string x = arg(1, "~"), y = arg(2, "~"), z = arg(3, "~");
@@ -440,6 +465,13 @@ void run(const std::string& line) {
             objs::Vec3 p = objs::pos(pl), n = objs::up(pl), f = objs::facing(pl);
             out(fmt("player %.2f %.2f %.2f up %.2f %.2f %.2f facing %.2f %.2f %.2f", p.x, p.y, p.z, n.x, n.y, n.z, f.x, f.y, f.z));
         });
+    } else if (c == "bind") {  // bind ACTION KEY: as in Options > Controls (bind kinesis G); bind = list
+        for (int i = 0; i < input::binding_count(); i++) {
+            if (arg(1) == input::binding(i).key) input::set_binding(i, int(SDL_GetScancodeFromName(arg(2).c_str())));
+        }
+        std::string all;
+        for (int i = 0; i < input::binding_count(); i++) all += std::string(input::binding(i).key) + "=" + input::code_name(input::binding_code(i)) + " ";
+        out(all);
     } else if (c == "face") {
         float x = std::stof(arg(1)), z = std::stof(arg(2));
         game_job([x, z](u32 pl) { face_point(pl, {x, 0, z}); });
@@ -448,14 +480,17 @@ void run(const std::string& line) {
         bool all = arg(2) == "all" || arg(1) == "all";
         if (arg(1) == "all") r = 0;
         game_job([r, all](u32 pl) { dump(pl, r, all); });
-    } else if (c == "call") {  // call OBJ SYMBOL: run a game method on an object (debug)
+    } else if (c == "call") {  // call OBJ SYMBOL [N]: run a game method on an object (debug)
         u32 obj = u32(std::stoul(arg(1), nullptr, 16));
         std::string sym = arg(2);
-        game_job([obj, sym](u32) {
+        const u32 n = u32(std::stoul(arg(3, "0"), nullptr, 0));
+        const auto run = [obj, sym, n](u32) {
             u32 fn = elf::find(sym);
             if (!fn) return out("error: no symbol " + sym);
-            out(fmt("%s -> %08x", sym.c_str(), cpu::call(fn, {obj})));
-        });
+            out(fmt("%s -> %08x", sym.c_str(), cpu::call(fn, {obj, n})));
+        };
+        if (input::controls_active()) game_job(run);
+        else run(0);  // (the menus: between two frames)
     } else if (c == "audit") {  // audit [DIST]: stand in front of every usable object, check E's pick
         float dist = std::stof(arg(1, "1.2"));
         game_job([dist](u32 pl) {

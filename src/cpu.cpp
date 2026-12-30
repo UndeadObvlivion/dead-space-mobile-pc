@@ -10,6 +10,7 @@
 #include <dynarmic/interface/A32/a32.h>
 #include <dynarmic/interface/A32/config.h>
 
+#include "guard.h"
 #include "log.h"
 
 namespace cpu {
@@ -51,6 +52,7 @@ public:
     void fault(const char* what, u32 addr) {
         LOGE("guest %s fault at %08x (pc~%08x %s)", what, addr, jit->Regs()[15],
              symbolize(jit->Regs()[15]).c_str());
+        guard::explain(addr);
         Ctx c{this};
         dump_regs(c);
         backtrace(&c);

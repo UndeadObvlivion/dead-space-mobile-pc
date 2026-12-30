@@ -42,11 +42,13 @@
 #include "elf_loader.h"
 #include "guest_util.h"
 #include "game_patches.h"
+#include "hle/gles.h"
 #include "input.h"
 #include "lights.h"
 #include "debugview.h"
 #include "settings.h"
 #include "menu_nav.h"
+#include "sound.h"
 #include "render/native.h"
 #include "interact.h"
 #include "log.h"
@@ -157,6 +159,8 @@ void dump(u32 player, float radius, bool all) {
         std::string line = fmt("%08x %-28s d=%6.2f pos %.2f %.2f %.2f box %.2f %.2f %.2f .. %.2f %.2f %.2f flags=%x", o,
                                objs::class_name(o).c_str(), d, q.x, q.y, q.z, b.lo.x, b.lo.y, b.lo.z, b.hi.x, b.hi.y,
                                b.hi.z, objs::flags(o));
+        static u32 fn_zero_g = elf::find("_ZNK10GameObject20isInZeroGEnvironmentEv");
+        if (fn_zero_g && (cpu::call(fn_zero_g, {o}) & 0xff)) line += " zero-g";
         if (ic)
             for (auto& q : objs::region_points(o)) line += fmt(" region %.2f %.2f %.2f", q.x, q.y, q.z);
         if (ic)
@@ -232,6 +236,7 @@ void run(const std::string& line) {
         bool mb = c != "key";
         std::string name = mb ? c : arg(1);
         SDL_Event e = key_event(name, arg(mb ? 1 : 2, "1") == "1");
+        if (mb && arg(3) != "") e.button.x = std::stoi(arg(2)), e.button.y = std::stoi(arg(3));  // lmb 1 X Y: at a window position
         SDL_PushEvent(&e);
     } else if (c == "press" || c == "click") {
         SDL_Event e = key_event(arg(1), true);
@@ -251,6 +256,17 @@ void run(const std::string& line) {
     } else if (c == "aniso") {  // aniso N: anisotropic filtering level on the native renderer (1 = off)
         render::set_anisotropy(std::stoi(arg(1, "16")));
         out("anisotropy " + std::to_string(render::anisotropy()));
+    } else if (c == "sounds") {  // sounds [NAME [N]]: play a sound effect N times, then say what the slots hold
+        std::string name = arg(1, "");
+        int n = std::stoi(arg(2, "1"));
+        game_job([name, n](u32) {
+            u32 play = elf::find("_ZN2im12SoundManager9playSoundERKN5eastl12basic_stringIwNS_20StringEASTLAllocatorEEE");
+            for (int i = 0; i < n && !name.empty(); i++) cpu::call(play, {guest::wstring(name)});
+            out(sound::status());
+        });
+    } else if (c == "msaa") {  // msaa 0|2|4|8: anti-aliasing, as the options row sets it (not saved)
+        hle::set_msaa(std::stoi(arg(1, "0")));
+        out(fmt("msaa %d", hle::msaa_samples()));
     } else if (c == "bloom") {  // bloom 0-3
         render::set_bloom(std::stoi(arg(1, "1")));
     } else if (c == "ao") {  // ao 0-3 [debug|x [GAIN [RADIUS]]]: ambient occlusion level; "debug" shows the term alone
@@ -417,6 +433,13 @@ void run(const std::string& line) {
     } else if (c == "turn") {
         float deg = std::stof(arg(1, "0"));
         game_job([deg](u32 pl) { objs::turn_by(pl, deg * kPi / 180); });
+    } else if (c == "stand") {  // stand X Y Z: up direction of the surface the player stands on (zero-G walls, ceilings)
+        objs::Vec3 u{std::stof(arg(1, "0")), std::stof(arg(2, "1")), std::stof(arg(3, "0"))};
+        game_job([u](u32 pl) {
+            objs::stand_on(pl, u);
+            objs::Vec3 p = objs::pos(pl), n = objs::up(pl), f = objs::facing(pl);
+            out(fmt("player %.2f %.2f %.2f up %.2f %.2f %.2f facing %.2f %.2f %.2f", p.x, p.y, p.z, n.x, n.y, n.z, f.x, f.y, f.z));
+        });
     } else if (c == "face") {
         float x = std::stof(arg(1)), z = std::stof(arg(2));
         game_job([x, z](u32 pl) { face_point(pl, {x, 0, z}); });

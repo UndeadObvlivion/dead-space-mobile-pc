@@ -7,6 +7,7 @@
 // %LOCALAPPDATA%\Programs, and the game keeps its saves and settings next to its exe.
 //
 //   setup.exe                 the installer
+//   setup.exe /update ...     swaps the program for this version (the game starts it: src/updater.cpp)
 //   uninstall.exe             (a copy of it, in the install folder) removes the game again
 #include <windows.h>
 #include <commctrl.h>
@@ -24,11 +25,12 @@
 
 #include "apk.h"
 #include "log.h"
+#include "version.h"
 
 namespace fs = std::filesystem;
 
 #define APP_NAME L"Dead Space Mobile PC Port"
-#define APP_VERSION L"1.0.0"
+#define APP_VERSION L"" PORT_VERSION
 #define UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\DeadSpaceMobilePC"
 
 // ---- logging used by the APK importer: the last error line is kept for the message box
@@ -117,6 +119,84 @@ void set_reg(HKEY k, const wchar_t* name, const std::wstring& v) {
 
 void status(const wchar_t* s) { SetWindowTextW(g_status, s); }
 
+// Writes the game program (embedded here) into the folder. The whole file is written next to the old program
+// first and then takes its place in one step, so a failure leaves the old one as it was. Throws an error text.
+void write_program(const std::wstring& dir) {
+    HRSRC res = FindResourceW(nullptr, L"PAYLOAD_EXE", RT_RCDATA);
+    HGLOBAL mem = res ? LoadResource(nullptr, res) : nullptr;
+    const void* data = mem ? LockResource(mem) : nullptr;
+    const DWORD size = res ? SizeofResource(nullptr, res) : 0;
+    if (!data || !size) throw std::wstring(L"This installer is damaged (no game program inside it).");
+    const std::wstring exe = (fs::path(dir) / L"deadspace.exe").wstring(), fresh = exe + L".new";
+    {
+        std::ofstream o(fs::path(fresh), std::ios::binary | std::ios::trunc);
+        o.write(static_cast<const char*>(data), std::streamsize(size));
+        o.close();
+        if (!o) {
+            DeleteFileW(fresh.c_str());
+            throw std::wstring(L"Cannot write to the folder:\n") + dir + L"\n\nIs it read-only, or the disk full?";
+        }
+    }
+    for (int i = 0; !MoveFileExW(fresh.c_str(), exe.c_str(), MOVEFILE_REPLACE_EXISTING); i++) {
+        if (i == 20) {  // (5 s: a virus scanner may hold the file for a moment)
+            DeleteFileW(fresh.c_str());
+            throw std::wstring(L"Cannot replace deadspace.exe. Is the game still running?");
+        }
+        Sleep(250);
+    }
+}
+
+// ---- update: /update PID FOLDER [ARGS...], started by the game (src/updater.cpp)
+// Waits for the game to close, swaps the program and starts it again with the same options. Saves, settings,
+// game data, mods and shortcuts stay as they are. If it fails, the old version is still there and is started.
+int update_run(DWORD pid, const std::wstring& dir, int argc, LPWSTR* argv) {
+    std::error_code ec;
+    const fs::path d(dir), exe = d / L"deadspace.exe", un = d / L"uninstall.exe";
+    if (!fs::exists(exe, ec) || !has_game_data(dir)) {
+        MessageBoxW(nullptr, (L"The game was not found in\n" + dir).c_str(), APP_NAME, MB_ICONERROR);
+        return 1;
+    }
+    if (HANDLE game = OpenProcess(SYNCHRONIZE, FALSE, pid)) {
+        WaitForSingleObject(game, 60000);
+        CloseHandle(game);
+    }
+    int result = 0;
+    try {
+        write_program(dir);
+        if (fs::exists(un, ec)) CopyFileW(self_path().c_str(), un.c_str(), FALSE);
+        wchar_t where[MAX_PATH * 4];
+        DWORD n = sizeof where;
+        if (RegGetValueW(HKEY_CURRENT_USER, UNINSTALL_KEY, L"InstallLocation", RRF_RT_REG_SZ, nullptr, where, &n) == ERROR_SUCCESS &&
+            fs::equivalent(where, d, ec))  // (this copy is the installed one)
+            RegSetKeyValueW(HKEY_CURRENT_USER, UNINSTALL_KEY, L"DisplayVersion", REG_SZ, APP_VERSION, sizeof APP_VERSION);
+    } catch (const std::wstring& e) {
+        MessageBoxW(nullptr, (L"The update could not be installed. Your current version still works.\n\n" + e).c_str(), APP_NAME, MB_ICONWARNING);
+        result = 1;
+    }
+    // the game's options, quoted again so that it gets them unchanged
+    std::wstring cmd = L"\"" + exe.wstring() + L"\"";
+    for (int i = 0; i < argc; i++) {
+        std::wstring a = argv[i], q = L" \"";
+        size_t slashes = 0;
+        for (wchar_t c : a) {
+            if (c == L'\\') slashes++;
+            else {
+                if (c == L'"') q.append(slashes + 1, L'\\');
+                slashes = 0;
+            }
+            q += c;
+        }
+        cmd += q.append(slashes, L'\\') + L"\"";
+    }
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) return 1;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return result;
+}
+
 // ---- install (worker thread)
 void install(std::wstring dir, std::wstring apk, bool desktop) {
     std::error_code ec;
@@ -138,16 +218,7 @@ void install(std::wstring dir, std::wstring apk, bool desktop) {
             }
         }
         status(L"Copying the game program...");
-        HRSRC res = FindResourceW(nullptr, L"PAYLOAD_EXE", RT_RCDATA);
-        HGLOBAL mem = res ? LoadResource(nullptr, res) : nullptr;
-        const void* data = mem ? LockResource(mem) : nullptr;
-        const DWORD size = res ? SizeofResource(nullptr, res) : 0;
-        if (!data || !size) throw std::wstring(L"This installer is damaged (no game program inside it).");
-        {
-            std::ofstream o(fs::path(dir) / L"deadspace.exe", std::ios::binary | std::ios::trunc);
-            o.write(static_cast<const char*>(data), std::streamsize(size));
-            if (!o) throw std::wstring(L"Cannot write deadspace.exe. Is the game running, or the folder read-only?");
-        }
+        write_program(dir);
 
         fs::create_directories(fs::path(dir) / L"mods" / L"textures", ec);
 
@@ -198,7 +269,7 @@ int uninstall_run(const std::wstring& dir, bool quiet = false) {
     Sleep(600);  // (the uninstall.exe that started this copy is exiting)
     for (const wchar_t* f : {L"deadspace.exe", L"uninstall.exe", L"deadspace.log", L"stderr.log", L"crash.dmp"}) fs::remove(d / f, ec);
     fs::remove_all(d / L"gamedata", ec);
-    if (saves) fs::remove_all(d / L"userdata", ec);
+    if (saves) fs::remove_all(d / L"userdata", ec), fs::remove_all(d / L"userdata_backup", ec);
     // texture packs are the user's own files: the folder goes only if nothing but the game's note is in it
     {
         const fs::path t = d / L"mods" / L"textures";
@@ -382,6 +453,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     // (/quiet: no questions, saves kept; used by the tests)
     if (argc >= 3 && !wcscmp(argv[1], L"/uninstall-run")) return uninstall_run(argv[2], argc >= 4 && !wcscmp(argv[3], L"/quiet"));
     if (argc >= 2 && !wcscmp(argv[1], L"/uninstall")) return uninstall_start();
+    if (argc >= 4 && !wcscmp(argv[1], L"/update")) return update_run(wcstoul(argv[2], nullptr, 10), argv[3], argc - 4, argv + 4);
     // dev / CI: setup.exe /silent <folder> <apk>   (no window; exit code 0 = installed)
     if (argc >= 4 && !wcscmp(argv[1], L"/silent")) {
         g_wnd = nullptr;

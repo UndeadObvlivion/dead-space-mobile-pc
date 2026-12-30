@@ -1,4 +1,5 @@
 #include "interact.h"
+#include "input.h"
 
 #include <algorithm>
 #include <cmath>
@@ -42,11 +43,14 @@ struct ClassRule {
     const char* name;  // class name (exact)
     bool skip;         // never used with E
     float pad;         // extra padding for this class
+    bool inside;       // only used from inside its bounds
 };
 // Classes whose zone needs adjusting. Shoot switches are triggered by shooting them, not by E.
 const ClassRule kRules[] = {
-    {"GameObjectShootSwitch", true, 0},  // (covered ones are opened with E, then cut / shot)
-    {"GameObjectPickup", false, 0.15f},
+    {"GameObjectShootSwitch", true, 0, false},  // (covered ones are opened with E, then cut / shot)
+    {"GameObjectPickup", false, 0.15f, false},
+    // (its bounds are the whole car: from outside the door E sent it off without the player, for good)
+    {"GameObjectLift", false, 0, true},
 };
 // Objects without a physics body (control panels, stores, power node locks, O2 stations, some lift
 // stops...) report no bounds. Their zone is built around their touch-region markers (where the
@@ -60,46 +64,72 @@ const ClassRule* rule_for(const std::string& cls) {
     return nullptr;
 }
 
+float dot(const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
 struct View {
-    Vec3 p, f, r;  // position, forward, right (horizontal unit vectors)
+    Vec3 p, f, r;     // position, forward, right (unit vectors along the surface the player stands on)
+    Vec3 u{0, 1, 0};  // away from that surface: zero-G rooms are walked on their walls and ceilings too
+    bool cam = false;  // the camera's line of sight (through the crosshair) is known:
+    Vec3 eye, dir;
 };
 
 View view_of(u32 player, float look_yaw) {
     View v;
     v.p = objs::pos(player);
     Vec3 f = objs::facing(player);
-    // the free look orbit rotates the camera about the player: x' = x cos + z sin, z' = -x sin + z cos
-    float c = std::cos(look_yaw), s = std::sin(look_yaw);
-    Vec3 g{f.x * c + f.z * s, 0, -f.x * s + f.z * c};
-    float len = std::sqrt(g.x * g.x + g.z * g.z);
-    if (len < 1e-4f) g = {0, 0, 1}, len = 1;
-    v.f = {g.x / len, 0, g.z / len};
-    v.r = {v.f.z, 0, -v.f.x};
+    Vec3 u = objs::up(player);
+    if (u.y < 0.99f) v.u = u;  // (on a floor: exactly upright)
+    u = v.u;
+    // the free look orbit rotates the camera about the player's up axis
+    Vec3 g = objs::rotate(f, u, look_yaw);
+    float n = dot(g, u);
+    g = {g.x - u.x * n, g.y - u.y * n, g.z - u.z * n};
+    float len = std::sqrt(dot(g, g));
+    if (len < 1e-4f) {  // facing straight along up: any direction on the surface
+        g = std::fabs(u.z) < 0.9f ? Vec3{-u.z * u.x, -u.z * u.y, 1 - u.z * u.z} : Vec3{1 - u.x * u.x, -u.x * u.y, -u.x * u.z};
+        len = std::sqrt(dot(g, g));
+    }
+    v.f = {g.x / len, g.y / len, g.z / len};
+    float eye[3], at[3], cam_up[3];
+    if (input::camera(eye, at, cam_up)) {
+        Vec3 d{at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]};
+        float l = std::sqrt(dot(d, d));
+        if (l > 1e-4f) v.cam = true, v.eye = {eye[0], eye[1], eye[2]}, v.dir = {d.x / l, d.y / l, d.z / l};
+    }
+    v.r = {u.y * v.f.z - u.z * v.f.y, u.z * v.f.x - u.x * v.f.z, u.x * v.f.y - u.y * v.f.x};
     return v;
 }
 
 // world point -> view frame
 Vec3 local(const View& v, Vec3 w) {
     Vec3 d{w.x - v.p.x, w.y - v.p.y, w.z - v.p.z};
-    return {d.x * v.r.x + d.z * v.r.z, d.y, d.x * v.f.x + d.z * v.f.z};
+    return {dot(d, v.r), dot(d, v.u), dot(d, v.f)};
 }
 
-Box zone_of(u32 obj, const ClassRule* rule) {
+// Objects with a body longer than this and a touch marker are used at the marker, like the ones without a
+// body: the chapter 10 gondola is a 35 m lift with one control panel.
+constexpr float kLargeObject = 6.0f;
+
+// A column of kNoBodyWidth from `below` under the point to `above` over it, "up" being the player's
+void add_column(Box& b, const Vec3& p, const Vec3& u, float below, float above) {
+    const float* q = &p.x;
+    const float* n = &u.x;
+    for (int k = 0; k < 3; k++) {
+        float side = kNoBodyWidth * 0.5f * (1.0f - std::fabs(n[k])), a = q[k] - n[k] * below, c = q[k] + n[k] * above;
+        (&b.lo.x)[k] = std::min((&b.lo.x)[k], std::min(a, c) - side);
+        (&b.hi.x)[k] = std::max((&b.hi.x)[k], std::max(a, c) + side);
+    }
+}
+
+Box zone_of(u32 obj, const ClassRule* rule, const Vec3& up) {
     Box b = objs::bounds(obj);
     bool empty = !(b.hi.x > b.lo.x || b.hi.y > b.lo.y || b.hi.z > b.lo.z);
-    if (empty) {
-        float h = kNoBodyWidth * 0.5f;
+    bool large = !empty && std::max({b.hi.x - b.lo.x, b.hi.y - b.lo.y, b.hi.z - b.lo.z}) > kLargeObject;
+    if (empty || large) {
         auto pts = objs::region_points(obj);
-        if (pts.empty()) {
-            Vec3 p = objs::pos(obj);
-            b = {{p.x - h, p.y, p.z - h}, {p.x + h, p.y + kNoBodyHeight, p.z + h}};
-        } else {
-            b = {{1e30f, 1e30f, 1e30f}, {-1e30f, -1e30f, -1e30f}};
-            for (auto& p : pts) {
-                b.lo = {std::min(b.lo.x, p.x - h), std::min(b.lo.y, p.y - kNoBodyBelow), std::min(b.lo.z, p.z - h)};
-                b.hi = {std::max(b.hi.x, p.x + h), std::max(b.hi.y, p.y + kNoBodyAbove), std::max(b.hi.z, p.z + h)};
-            }
-        }
+        if (empty || !pts.empty()) b = {{1e30f, 1e30f, 1e30f}, {-1e30f, -1e30f, -1e30f}};
+        for (auto& p : pts) add_column(b, p, up, kNoBodyBelow, kNoBodyAbove);
+        if (empty && pts.empty()) add_column(b, objs::pos(obj), up, 0, kNoBodyHeight);
     }
     float pad = kPad + (rule ? rule->pad : 0);
     float* lo = &b.lo.x;
@@ -165,21 +195,27 @@ std::vector<Cand> gather(const View& v, u32 world, bool report) {
     std::vector<Cand> out;
     for (u32 o : objs::world_objects(world)) {
         if (!objs::is_interactive_class(o)) continue;
-        Vec3 p = objs::pos(o);
-        float dx = p.x - v.p.x, dy = p.y - v.p.y, dz = p.z - v.p.z;
-        float d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 > (kKinesisRange + 4) * (kKinesisRange + 4)) continue;
         Cand c{o, objs::class_name(o), {}, {}, false, false, false, 0};
         const ClassRule* rule = rule_for(c.cls);
         u32 fl = objs::flags(o);
         bool hidden = fl & 8;
         c.usable = !hidden && !(rule && rule->skip) && (objs::interactive(o) || objs::interactive_plus(o));
+        if (c.usable && rule && rule->inside) {
+            constexpr float kDoorway = 0.3f;
+            Box b = objs::bounds(o);
+            c.usable = v.p.x > b.lo.x - kDoorway && v.p.x < b.hi.x + kDoorway && v.p.z > b.lo.z - kDoorway &&
+                       v.p.z < b.hi.z + kDoorway && v.p.y > b.lo.y - kDoorway && v.p.y < b.hi.y + kDoorway;
+        }
         c.kinesis = !hidden && objs::telekinesisable(o);
         if (!c.usable && !c.kinesis && !report) continue;
-        c.zone = zone_of(o, rule);
+        c.zone = zone_of(o, rule, v.u);
         if (!(c.zone.hi.x >= c.zone.lo.x && c.zone.hi.y >= c.zone.lo.y && c.zone.hi.z >= c.zone.lo.z) ||
             std::fabs(c.zone.lo.x) > 1e6f || std::fabs(c.zone.lo.y) > 1e6f || std::fabs(c.zone.lo.z) > 1e6f)
             continue;
+        // measured to the zone, not to the object's origin: that can be far away from where it is used
+        float gx = std::max({c.zone.lo.x - v.p.x, v.p.x - c.zone.hi.x, 0.0f}), gy = std::max({c.zone.lo.y - v.p.y, v.p.y - c.zone.hi.y, 0.0f}),
+              gz = std::max({c.zone.lo.z - v.p.z, v.p.z - c.zone.hi.z, 0.0f});
+        if (!c.kinesis && gx * gx + gy * gy + gz * gz > (kKinesisRange + 4) * (kKinesisRange + 4)) continue;
         c.lz = local_box(v, c.zone);
         c.overlap = c.lz.hi.x > -kHalfWidth && c.lz.lo.x < kHalfWidth && c.lz.hi.y > kBottom && c.lz.lo.y < kTop &&
                     c.lz.hi.z > -kBack && c.lz.lo.z < kReach;
@@ -197,9 +233,23 @@ const Cand* pick(const std::vector<Cand>& cands, const View& v, bool& kinesis) {
     kinesis = false;
     for (auto& c : cands)
         if (c.usable && c.overlap) return &c;
-    // kinesis: zone centre inside the cone along the line of sight
+    // kinesis: first what the crosshair is on or near, up and down included. The game has already checked the
+    // distance, and that it is in front and in clear view (it shows the kinesis icon then).
     const Cand* best = nullptr;
     float best_cos = kKinesisCos;
+    for (auto& c : cands) {
+        if (!v.cam || !c.kinesis) continue;
+        Vec3 m{(c.zone.lo.x + c.zone.hi.x) * 0.5f, (c.zone.lo.y + c.zone.hi.y) * 0.5f, (c.zone.lo.z + c.zone.hi.z) * 0.5f};
+        Vec3 e{m.x - v.eye.x, m.y - v.eye.y, m.z - v.eye.z}, q{m.x - v.p.x, m.y - v.p.y, m.z - v.p.z};
+        float el = std::sqrt(dot(e, e));
+        if (el < 0.1f || dot(q, v.dir) <= 0) continue;
+        if (float cs = dot(e, v.dir) / el; cs > best_cos) best_cos = cs, best = &c;
+    }
+    if (best) {
+        kinesis = true;
+        return best;
+    }
+    // ... then the nearest to straight ahead of the player
     for (auto& c : cands) {
         if (!c.kinesis) continue;
         Vec3 m{(c.lz.lo.x + c.lz.hi.x) * 0.5f, (c.lz.lo.y + c.lz.hi.y) * 0.5f - 0.5f, (c.lz.lo.z + c.lz.hi.z) * 0.5f};
@@ -212,7 +262,6 @@ const Cand* pick(const std::vector<Cand>& cands, const View& v, bool& kinesis) {
             best = &c;
         }
     }
-    (void)v;
     kinesis = best != nullptr;
     return best;
 }
@@ -283,7 +332,8 @@ void draw_debug(u32 player, u32 world, float look_yaw) {
     Vec3 corners[8];
     for (int i = 0; i < 8; i++) {
         float x = i & 1 ? kHalfWidth : -kHalfWidth, y = i & 2 ? kTop : kBottom, z = i & 4 ? kReach : -kBack;
-        corners[i] = {v.p.x + v.r.x * x + v.f.x * z, v.p.y + y, v.p.z + v.r.z * x + v.f.z * z};
+        corners[i] = {v.p.x + v.r.x * x + v.u.x * y + v.f.x * z, v.p.y + v.r.y * x + v.u.y * y + v.f.y * z,
+                      v.p.z + v.r.z * x + v.u.z * y + v.f.z * z};
     }
     draw_box(world, corners, 0x30e0ffd0u);
 }
@@ -298,7 +348,7 @@ std::string pick_name(u32 player, u32 world, float look_yaw) {
 }
 
 Approach approach_point(u32 obj, float dist) {
-    Box z = zone_of(obj, rule_for(objs::class_name(obj)));
+    Box z = zone_of(obj, rule_for(objs::class_name(obj)), {0, 1, 0});
     Vec3 c{(z.lo.x + z.hi.x) * 0.5f, (z.lo.y + z.hi.y) * 0.5f, (z.lo.z + z.hi.z) * 0.5f};
     Vec3 f = objs::facing(obj);
     // distance from the zone centre to its edge along the facing

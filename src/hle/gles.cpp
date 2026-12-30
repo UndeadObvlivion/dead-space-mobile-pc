@@ -651,6 +651,10 @@ void set_msaa(int samples) {
     GLint prev = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev);
     p_glBindFramebuffer(GL_FRAMEBUFFER, g_default_fbo);
+    // The extra targets still have the previous sample count. Left attached, they make the framebuffer
+    // incomplete at the new one (all attachments must match), which turned the picture black.
+    for (GLenum extra : {GL_COLOR_ATTACHMENT0 + 1, GL_COLOR_ATTACHMENT0 + 2})
+        p_glFramebufferRenderbuffer(GL_FRAMEBUFFER, extra, GL_RENDERBUFFER, 0);
     if (samples) {
         if (!g_msaa_color) p_glGenRenderbuffers(1, &g_msaa_color);
         if (!g_msaa_depth) p_glGenRenderbuffers(1, &g_msaa_depth);

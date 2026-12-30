@@ -23,6 +23,8 @@ namespace {
 struct Seen {
     u64 frame;
     u32 window;  // ScrollingWindow whose content the button is (0 = none)
+    u32 vtable;         // its class when it updated (a destroyed button no longer has it)
+    u32 window_vtable;  // ... and the window's
 };
 std::map<u32, Seen> g_seen;  // button -> last update
 // ScrollingWindow::onEvent calls in progress (main thread): the window and the caller's return
@@ -44,7 +46,34 @@ std::function<void()> g_quit;
 
 void on_button_event(cpu::Ctx& c) {
     u32 ev = c.reg(1);
-    if (mem::r32(ev + 4) == 10) g_seen[c.reg(0)] = {g_frame, g_windows.empty() ? 0 : g_windows.back().first};
+    if (mem::r32(ev + 4) == 10) {
+        u32 win = g_windows.empty() ? 0 : g_windows.back().first;
+        g_seen[c.reg(0)] = {g_frame, win, mem::r32(c.reg(0)), win ? mem::r32(win) : 0};
+    }
+}
+// LayoutButton's destructor: forget the button (its memory may be reused at once)
+void on_button_destroyed(cpu::Ctx& c) {
+    g_seen.erase(c.reg(0));
+    if (g_focus == c.reg(0)) g_focus = 0;
+}
+// Is there an object at this guest address (mapped, with a class pointer)?
+bool object_at(u32 a) { return a >= 0x10000 && !(a & 3) && mem::is_mapped(a) && mem::r32(a) >= 0x10000; }
+// The list of live buttons is up to a frame old, and the game destroys buttons in between: leaving a
+// weapon's upgrade grid at the bench frees all of its nodes. Asking such a button for its place
+// (LayoutButton::getActiveRect) aborts the game, so it is only asked while it is still the object that
+// updated, enabled, visible, and has the layout entities that function reads (+0x28 list, +0x58).
+// The same goes for the ScrollingWindow around it (getWindowRect), freed along with its buttons.
+bool still_there(u32 layout, u32 vtable) {
+    if (!object_at(layout) || !mem::is_mapped(layout + 0x5c) || mem::r32(layout) != vtable) return false;
+    u32 first = mem::r32(layout + 0x28), last = mem::r32(layout + 0x2c);
+    return first == last || (first >= 0x10000 && mem::is_mapped(first) && object_at(mem::r32(first)));
+}
+bool can_ask(u32 b, const Seen& seen) {
+    if (!still_there(b, seen.vtable) || !mem::r8(b + 0x24)) return false;
+    if (seen.window && !still_there(seen.window, seen.window_vtable)) return false;
+    u32 sub = mem::r32(b + 0x38);
+    if (sub && (!object_at(sub) || !mem::is_mapped(sub + 0x54) || !mem::r8(sub + 0x54))) return false;
+    return object_at(mem::r32(b + 0x58)) || mem::r32(b + 0x28) != mem::r32(b + 0x2c);
 }
 void on_window_event(cpu::Ctx& c) {
     if (g_windows.size() > 16) return;  // runaway (should not happen)
@@ -81,7 +110,12 @@ struct Item {
     bool across;         // laid out side by side (bench)
 };
 std::map<u32, Item> g_items;
-u32 g_item_window = 0;  // the ScrollingWindow showing them
+u32 g_item_window = 0, g_item_window_vtable = 0;  // the ScrollingWindow showing them
+void on_item_destroyed(cpu::Ctx& c) { g_items.erase(c.reg(0)); }
+void on_window_destroyed(cpu::Ctx& c) {
+    std::erase_if(g_seen, [&](const auto& s) { return s.second.window == c.reg(0); });
+    if (g_item_window == c.reg(0)) g_item_window = 0, g_items.clear();
+}
 void note_item(cpu::Ctx& c, bool across) {
     float v[4];
     const u32 bits[4] = {c.reg(3), mem::r32(c.reg(13)), mem::r32(c.reg(13) + 4), mem::r32(c.reg(13) + 8)};
@@ -91,7 +125,10 @@ void note_item(cpu::Ctx& c, bool across) {
 void on_store_item_draw(cpu::Ctx& c) { note_item(c, false); }
 void on_bench_item_draw(cpu::Ctx& c) { note_item(c, true); }
 void on_panel_event(cpu::Ctx&) {
-    if (!g_windows.empty()) g_item_window = g_windows.back().first;
+    if (!g_windows.empty()) {
+        g_item_window = g_windows.back().first;
+        g_item_window_vtable = mem::r32(g_item_window);
+    }
 }
 // Size of an entry: its panel's extent across the list, the distance to the next entry along it
 void item_size(const Item& it, float& w, float& h) {
@@ -108,7 +145,7 @@ void item_size(const Item& it, float& w, float& h) {
 // The part of the screen the list's window shows, in the same units
 bool item_view(float r[4]) {
     static u32 buf = mem::heap_alloc(16, 8);
-    if (!g_item_window || !fn_window_rect || mem::r32(g_item_window) < 0x10000) return false;
+    if (!g_item_window || !fn_window_rect || !still_there(g_item_window, g_item_window_vtable)) return false;
     cpu::call(fn_window_rect, {buf, g_item_window});
     std::memcpy(r, mem::host(buf), 16);
     return r[2] > 1.0f && r[3] > 1.0f;
@@ -132,7 +169,7 @@ std::vector<Button> all_buttons() {
     static u32 rect = mem::heap_alloc(16, 8);
     float k = std::min(g_screen_w / 480.0f, g_screen_h / 320.0f);  // layout units -> pixels
     for (auto& [b, seen] : g_seen) {
-        if (seen.frame + 1 < g_frame) continue;
+        if (seen.frame + 1 < g_frame || !can_ask(b, seen)) continue;
         cpu::call(fn_rect, {rect, b});
         float r[4];
         std::memcpy(r, mem::host(rect), 16);
@@ -301,6 +338,13 @@ void install() {
     fn_window_rect = elf::find("_ZN15ScrollingWindow13getWindowRectEv");
     u32 wev = elf::find("_ZN15ScrollingWindow7onEventERKN2im5EventE");
     g_return_stub = cpu::register_hle("ScrollingWindow::onEvent return", on_window_return);
+    // (+0x10: the first instructions of the destructors that do not depend on where they are)
+    for (const char* sym : {"_ZN12LayoutButtonD1Ev", "_ZN12LayoutButtonD2Ev"})
+        if (u32 f = elf::find(sym)) cpu::hook_entry(f + 0x10, "LayoutButton::~LayoutButton", on_button_destroyed);
+    for (const char* sym : {"_ZN15ScrollingWindowD1Ev", "_ZN15ScrollingWindowD2Ev"})
+        if (u32 f = elf::find(sym)) cpu::hook_entry(f + 0x10, "ScrollingWindow::~ScrollingWindow", on_window_destroyed);
+    for (const char* sym : {"_ZN9StoreItemD1Ev", "_ZN9BenchItemD1Ev"})
+        if (u32 f = elf::find(sym)) cpu::hook_entry(f + 0xc, "list entry destructor", on_item_destroyed);
     if (wev) cpu::hook_entry(wev, "ScrollingWindow::onEvent", on_window_event);
     const std::string draw = "4drawERN2im14SpriteGraphicsERN5eastl10shared_ptrINS0_11TexturePackENS3_9allocatorENS3_17smart_ptr_deleterIS5_EEEEffff";
     if (u32 f = elf::find(("_ZN9StoreItem" + draw).c_str())) cpu::hook_entry(f, "StoreItem::draw", on_store_item_draw);

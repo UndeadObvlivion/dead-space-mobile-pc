@@ -1,9 +1,10 @@
+#include "version.h"
 // The game program the installer writes out (made by tools/mkinstaller.sh from build/deadspace.exe).
 PAYLOAD_EXE RCDATA "payload/deadspace.exe"
 
 1 VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION PORT_VERSION_NUMBERS
+PRODUCTVERSION PORT_VERSION_NUMBERS
 BEGIN
     BLOCK "StringFileInfo"
     BEGIN
@@ -11,8 +12,8 @@ BEGIN
         BEGIN
             VALUE "FileDescription", "Dead Space Mobile PC Port - Setup"
             VALUE "ProductName", "Dead Space Mobile PC Port"
-            VALUE "FileVersion", "1.0.0"
-            VALUE "ProductVersion", "1.0.0"
+            VALUE "FileVersion", PORT_VERSION
+            VALUE "ProductVersion", PORT_VERSION
             VALUE "Comments", "Fan project. Contains no game data: the user supplies their own APK."
         END
     END

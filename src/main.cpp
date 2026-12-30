@@ -28,6 +28,9 @@
 #include "input.h"
 #include "lights.h"
 #include "menu_nav.h"
+#include "sound.h"
+#include "updater.h"
+#include "version.h"
 #include "render/native.h"
 #include "hle/gles.h"
 #include "hle/hle.h"
@@ -196,7 +199,7 @@ std::string first_existing(std::initializer_list<std::string> paths) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    std::string assets, lib, data, logfile, shot_dir, apk_path, dev_dir;
+    std::string assets, lib, data, logfile, shot_dir, apk_path, dev_dir, update_url;
     std::vector<u64> shot_frames;
     int fps_arg = -1;  // --fps N overrides the Frame Rate Limit setting
     u64 exit_frame = 0, gl_trace_frame = 0;
@@ -231,6 +234,7 @@ int main(int argc, char** argv) {
         else if (a == "--crash-test") crash_test = true;
         else if (a == "--dev") dev_dir = next();  // debug: take commands from DIR/cmd.txt
         else if (a == "--give-weapons") input::set_give_weapons(true);
+        else if (a == "--update-url") update_url = next();  // debug, with --dev: look for a new version at this address
         else if (a == "--input") {
             input::set_test_mode(true);
             std::string list = next();
@@ -324,6 +328,7 @@ int main(int argc, char** argv) {
     settings::load(data + "/port_settings.ini");
     texpack::init(base, settings::get_int("texture_packs", 1) != 0, dump_png || settings::get_int("texture_dump", 0) != 0);
     if (msaa_arg >= 0) settings::set_int("msaa", msaa_arg);
+    LOGI("version " PORT_VERSION);
     LOGI("assets: %s", assets.c_str());
     LOGI("library: %s", lib.c_str());
     LOGI("user data: %s", data.c_str());
@@ -337,6 +342,10 @@ int main(int argc, char** argv) {
     // PlayStation controllers: full feature mode, so the light bar can be set over Bluetooth as well as USB
     SDL_SetHint("SDL_JOYSTICK_HIDAPI_PS4_RUMBLE", "1");
     SDL_SetHint("SDL_JOYSTICK_HIDAPI_PS5_RUMBLE", "1");
+    if (!dev_dir.empty()) {  // test runs: silent, and the window never takes the focus from the desktop
+        SDL_SetHint("SDL_AUDIODRIVER", "dummy");
+        SDL_SetHint("SDL_WINDOW_NO_ACTIVATION_WHEN_SHOWN", "1");
+    }
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0) {
         LOGE("SDL_Init: %s", SDL_GetError());
         return 1;
@@ -364,7 +373,16 @@ int main(int argc, char** argv) {
     }
     Uint32 wflags = SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI |
                     (g_config.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
-    SDL_Window* win = SDL_CreateWindow("Dead Space", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, win_w0, win_h0,
+    int win_pos = SDL_WINDOWPOS_CENTERED;
+    if (!dev_dir.empty())  // test runs open on a secondary 1080p monitor when there is one
+        for (int i = 1; i < SDL_GetNumVideoDisplays(); i++) {
+            SDL_Rect r;
+            if (SDL_GetDisplayBounds(i, &r) == 0 && r.w == 1920 && r.h == 1080) {
+                win_pos = int(SDL_WINDOWPOS_CENTERED_DISPLAY(i));
+                win_w0 = 1536, win_h0 = 864;  // (entirely on it)
+            }
+        }
+    SDL_Window* win = SDL_CreateWindow("Dead Space", win_pos, win_pos, win_w0, win_h0,
                                        wflags);
     if (!win) {
         LOGE("SDL_CreateWindow: %s", SDL_GetError());
@@ -405,6 +423,7 @@ int main(int argc, char** argv) {
     lights::install();
     console::install();
     menu_nav::install();
+    sound::install();
     LOGI("running %zu static constructors", elf::g_game.init_array.size());
     elf::run_init_array(elf::g_game);
 
@@ -443,6 +462,9 @@ int main(int argc, char** argv) {
            {jni::JValue::I(g_config.screen_w), jni::JValue::I(g_config.screen_h)});
 
     LOGI("entering main loop");
+    // only an installed game updates itself; test runs only when asked to
+    if (dev_dir.empty() ? fs::exists(gamedata + "/libDeadSpace.so") && !exit_frame && settings::get_int("check_updates", 1) : !update_url.empty())
+        updater::start({base, data, dev_dir.empty() ? "" : update_url});
     bool mouse_down = false;
     u64 frames = 0;
     menu_nav::set_tap([&](float x, float y) { g_taps.push_back({frames + 1, x, y, 4, 0, 0}); });
@@ -471,6 +493,10 @@ int main(int argc, char** argv) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             float gx, gy;
+            gx = gy = -1;
+            if (e.type == SDL_MOUSEMOTION) to_game(e.motion.x, e.motion.y, gx, gy);
+            else if (e.type == SDL_MOUSEBUTTONDOWN) to_game(e.button.x, e.button.y, gx, gy);
+            if (updater::event(e, gx, gy)) continue;
             if (console::event(e)) continue;
             // loading screen "press any key to continue": any key or mouse button taps where the game waits for
             // one; the left / right arrow keys swipe through its hints
@@ -496,7 +522,7 @@ int main(int argc, char** argv) {
             case SDL_QUIT: g_quit = true; break;
             case SDL_MOUSEBUTTONDOWN:
                 if (e.button.button == SDL_BUTTON_LEFT && to_game(e.button.x, e.button.y, gx, gy)) {
-                    if (patches::options_click(gx, gy)) break;  // options header page arrows
+                    if (patches::options_click(gx, gy) || menu_nav::click(gx, gy)) break;  // options header page arrows; the main menu's Quit
                     mouse_down = true;
                     send_touch(g_touch.down, 0, gx, gy);
                 }
@@ -621,6 +647,7 @@ int main(int argc, char** argv) {
         }
         console::draw(g_config.screen_w, g_config.screen_h);
         menu_nav::frame(input::controls_active());
+        if (updater::frame(g_config.screen_w, g_config.screen_h, input::controls_active())) g_quit = true;
         hle::overlay_draw();  // debug overlays queued during the game frame
         ++frames;
         for (u64 f : shot_frames)

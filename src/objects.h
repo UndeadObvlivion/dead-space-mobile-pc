@@ -23,7 +23,9 @@ void wf(u32 addr, float v);
 std::string class_name(u32 obj);  // "GameObjectDoor"
 Vec3 pos(u32 obj);                 // GameObject::getPos
 Box bounds(u32 obj);               // GameObject::getBounds (virtual; pickups/lifts override)
-Vec3 facing(u32 obj);              // GameObject::getFacing (unit, horizontal)
+Vec3 facing(u32 obj);              // GameObject::getFacing (unit; along the surface it stands on)
+Vec3 up(u32 obj);                  // its body's local y: away from the surface it stands on (zero-G: walls, ceilings)
+Vec3 rotate(Vec3 v, Vec3 axis, float radians);  // about a unit axis, in the sense of GameObject::adjustYaw about "up"
 // World positions of an interactive object's touch-region markers (+0x190: model nodes placed
 // where the game shows the object's tap icon, e.g. a console's screen).
 std::vector<Vec3> region_points(u32 obj);
@@ -55,6 +57,7 @@ int enemy_type(const std::string& name);
 // Player helpers
 void teleport(u32 player, Vec3 p);
 void turn_by(u32 player, float radians);  // GameObject::adjustYaw
+void stand_on(u32 player, Vec3 up);       // tilts the player so that "up" is up for him (a wall or ceiling in zero-G)
 float yaw_of(Vec3 dir);                     // heading angle in adjustYaw's convention
 
 }  // namespace objs

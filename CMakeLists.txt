@@ -36,6 +36,8 @@ add_executable(deadspace
     src/debugview.cpp
     src/console.cpp
     src/menu_nav.cpp
+    src/sound.cpp
+    src/updater.cpp
     src/render/native.cpp
     src/guest_util.cpp
     src/memory.cpp
@@ -56,7 +58,7 @@ target_include_directories(deadspace PRIVATE src)
 target_link_libraries(deadspace PRIVATE dynarmic OpenGL::GL)
 if (WIN32)
     # fully static: the exe runs without any MSYS2 DLLs next to it
-    target_link_libraries(deadspace PRIVATE SDL2::SDL2-static z ws2_32 winmm dbghelp)
+    target_link_libraries(deadspace PRIVATE SDL2::SDL2-static z ws2_32 winmm dbghelp winhttp bcrypt shell32)
     target_link_options(deadspace PRIVATE -static)
 else()
     target_link_libraries(deadspace PRIVATE SDL2::SDL2 ZLIB::ZLIB pthread dl)

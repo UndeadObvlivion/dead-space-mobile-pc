@@ -78,19 +78,48 @@ std::vector<Vec3> region_points(u32 obj) {
     std::vector<Vec3> v;
     u32 b = mem::r32(obj + 0x190), e = mem::r32(obj + 0x194);
     if (!fn || e < b || e - b > 64 * 4) return v;
+    // relative to the world's scene root (GameWorld +8), as GameObjectInteractive::onUpdatePostCamera
+    // does to place the tap icon: right for objects that move or are mounted on walls and ceilings too
+    u32 world = mem::r32(obj + 0x10), root = world ? mem::r32(world + 8) : 0;
+    if (!root) return v;
     for (u32 p = b; p < e; p += 4) {
         u32 node = mem::r32(p);
-        u32 root = node ? mem::r32(node + 0x128) : 0;  // scene root (what AABB(Node*) measures against)
-        if (!root) continue;
+        if (!node) continue;
         u32 t = scratch(3);
         cpu::call(fn, {t, node, root});
         v.push_back({rf(t + 0x30), rf(t + 0x34), rf(t + 0x38)});
     }
-    if (v.empty()) return v;
-    // model space -> world: local z is the object's facing, x its right, y up
-    Vec3 o = pos(obj), f = facing(obj), r{f.z, 0, -f.x};
-    for (auto& q : v) q = {o.x + r.x * q.x + f.x * q.z, o.y + q.y, o.z + r.z * q.x + f.z * q.z};
     return v;
+}
+
+Vec3 up(u32 obj) {
+    u32 body = mem::r32(obj + 0x58);  // btRigidBody: basis rows at +4, +0x14, +0x24
+    if (!body) return {0, 1, 0};
+    Vec3 u{rf(body + 8), rf(body + 0x18), rf(body + 0x28)};
+    float len = std::sqrt(u.x * u.x + u.y * u.y + u.z * u.z);
+    if (!(len > 1e-4f)) return {0, 1, 0};
+    return {u.x / len, u.y / len, u.z / len};
+}
+
+void stand_on(u32 player, Vec3 u) {
+    u32 body = mem::r32(player + 0x58);
+    float len = std::sqrt(u.x * u.x + u.y * u.y + u.z * u.z);
+    if (!body || len < 1e-4f) return;
+    u = {u.x / len, u.y / len, u.z / len};
+    Vec3 w = up(player), k{w.y * u.z - w.z * u.y, w.z * u.x - w.x * u.z, w.x * u.y - w.y * u.x};
+    float s = std::sqrt(k.x * k.x + k.y * k.y + k.z * k.z), c = w.x * u.x + w.y * u.y + w.z * u.z;
+    if (s < 1e-4f) k = facing(player); else k = {k.x / s, k.y / s, k.z / s};  // (upside down: roll over)
+    for (u32 col = 0; col < 3; col++) {
+        u32 a = body + 4 + col * 4;
+        Vec3 r = rotate({rf(a), rf(a + 0x10), rf(a + 0x20)}, k, std::atan2(s, c));
+        wf(a, r.x), wf(a + 0x10, r.y), wf(a + 0x20, r.z);
+    }
+}
+
+Vec3 rotate(Vec3 v, Vec3 k, float radians) {
+    float c = std::cos(radians), s = std::sin(radians), d = (k.x * v.x + k.y * v.y + k.z * v.z) * (1 - c);
+    return {v.x * c + (k.y * v.z - k.z * v.y) * s + k.x * d, v.y * c + (k.z * v.x - k.x * v.z) * s + k.y * d,
+            v.z * c + (k.x * v.y - k.y * v.x) * s + k.z * d};
 }
 
 Vec3 facing(u32 obj) {

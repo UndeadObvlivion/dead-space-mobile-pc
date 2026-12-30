@@ -78,6 +78,7 @@ const std::vector<PortRow>& port_rows() {
                                   {"VSYNC", "V-Sync", false, -1, kPageGraphics, 0},
                                   {"FPS_LIMIT", "Frame Rate Limit", false, -1, kPageGraphics, 0},
                                   {"SHOW_FPS", "Show FPS", false, -1, kPageGraphics, 0},
+                                  {"UPDATES", "Check for Updates", false, -1, kPageGraphics, 0},
                                   {"MOUSE_SENS", "Mouse Sensitivity", true, -1, kPageControls, 0},
                                   {"SMOOTHING", "Mouse Smoothing", false, -1, kPageControls, 0},
                                   {"FREE_LOOK", "Free Look (Standing)", false, -1, kPageControls, 0}};
@@ -673,6 +674,10 @@ void on_panel_init(cpu::Ctx& c) {
             set_options(pw.w, {"NO", "YES"});
             pw.shown = settings::get_int("show_fps", 0) ? 1 : 0;
             select(pw.w, pw.shown);
+        } else if (r.key == "UPDATES") {
+            set_options(pw.w, {"NO", "YES"});
+            pw.shown = settings::get_int("check_updates", 1) ? 1 : 0;
+            select(pw.w, pw.shown);
         } else if (r.key == "TEXFILTER") {
             // anisotropy levels up to what the GPU offers (native renderer only)
             std::vector<std::string> ids = {"AA_OFF"};
@@ -769,6 +774,8 @@ void poll_port_rows() {
             settings::set_int("fps_limit", kFpsLimits[std::clamp(idx, 0, 4)]);
         } else if (r.key == "SHOW_FPS") {
             settings::set_int("show_fps", idx ? 1 : 0);
+        } else if (r.key == "UPDATES") {  // (takes effect at the next start)
+            settings::set_int("check_updates", idx ? 1 : 0);
         } else if (r.key == "TEXFILTER") {
             render::set_anisotropy(1 << idx);
             settings::set_int("anisotropy", render::anisotropy());

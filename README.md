@@ -23,8 +23,10 @@ not affiliated with or endorsed by Electronic Arts; Dead Space is a trademark of
 
 Windows may warn that the installer is from an unknown publisher: it is not code-signed.
 
-- **Updating**: run a newer installer and choose the same folder. Leave the APK field empty to keep the
-  game data that is already there; saves and settings are kept either way.
+- **Updating**: from version 1.1.0 on, the game asks GitHub for the latest release when it starts and offers
+  to install a newer one (see *Updates* below). From 1.0.0, or by hand: run a newer installer and choose the
+  same folder. Leave the APK field empty to keep the game data that is already there; saves and settings are
+  kept either way.
 - **Uninstalling**: Settings > Apps > Installed apps > *Dead Space Mobile PC Port*, or run
   `uninstall.exe` in the install folder. It asks whether to delete your saves too; texture packs you
   added are left alone.
@@ -34,6 +36,21 @@ Windows may warn that the installer is from an unknown publisher: it is not code
   report it. *(Only the fan-fixed APK has been tested by the author.)*
 - **Where things are** (all inside the install folder): `userdata/` saves and `port_settings.ini`,
   `gamedata/` the imported game files, `mods/textures/` texture packs, `deadspace.log` the last run's log.
+
+### Updates
+
+On Windows the game looks at this project's latest GitHub release at every start (nothing is sent but the
+request itself; without internet the game just starts). When there is a newer one it asks, before play
+begins, whether to update. **Update now** downloads that release's installer, checks it against the SHA-256
+GitHub publishes for it, copies `userdata/` to `userdata_backup/before-<version>/`, closes the game, swaps
+the program and starts it again. Saves, settings, game data and texture packs are not touched, and if
+anything fails the old version stays. **Options > Graphics > Check for Updates** (`check_updates`) turns it off.
+
+Antivirus software may object to an unsigned program that downloads an installer. If the update is blocked,
+download the installer from the Releases page instead.
+
+For releases: the tag has to be `v` + the version in `src/version.h`, and the installer has to be attached
+under its usual name, `DeadSpaceMobilePCPort-Setup.exe` (`tools/mkinstaller.sh` builds it).
 
 ### Without the installer
 
@@ -99,7 +116,8 @@ with smaller rows than the game's own pages. Turning a page with the keyboard hi
   **Dynamic Lights**, **Specular Highlights**, **Shadows** (Off/Low/Medium/High each),
   **Light Shadows** (No/Yes), **Light Contrast** (Off/Low/Medium/High) and **Vignette** (No/Yes); **V-Sync** (No/Yes, on by default; with it on, the
   monitor's refresh rate is the ceiling); **Frame Rate Limit** (60 / 120 / 144 / 240 / Unlimited,
-  default 60; rates above 60 are untested beyond walking speed) and **Show FPS** (No/Yes, off by default)
+  default 60; rates above 60 are untested beyond walking speed), **Show FPS** (No/Yes, off by default) and
+  **Check for Updates** (No/Yes, on by default)
 - **Controls**: **Mouse Sensitivity** (bar, 10-300%), **Mouse Smoothing**, **Free Look (Standing)**,
   then one row per control: press its arrow, then the key or mouse button to use (Esc cancels). A key
   already used by another control swaps with it. **Reset Controls** (last row) restores the defaults.
@@ -113,7 +131,7 @@ to face the camera. The game's own Look Sensitivity (Camera page) multiplies on 
 changes nothing.
 
 All of these are saved in `userdata/port_settings.ini` (`msaa`, `mouse_sensitivity`,
-`mouse_smoothing`, `free_look`, `renderer`, `anisotropy`, `reversed_depth`, `bloom`, `sharpen`, `ambient_occlusion`, `dynamic_lights`, `specular`, `shadows`, `light_shadows`, `light_contrast`, `vignette`, `vsync`, `show_fps`, `fps_limit`, `bind_<control>`; key names as SDL spells them, e.g. `Left Shift`).
+`mouse_smoothing`, `free_look`, `renderer`, `anisotropy`, `reversed_depth`, `bloom`, `sharpen`, `ambient_occlusion`, `dynamic_lights`, `specular`, `shadows`, `light_shadows`, `light_contrast`, `vignette`, `vsync`, `show_fps`, `fps_limit`, `check_updates`, `bind_<control>`; key names as SDL spells them, e.g. `Left Shift`).
 
 Options: `--msaa N`, `--width W --height H` (game resolution, default = desktop resolution), `--fullscreen` (borderless),
 `--fps N` (frame cap for this run, 0 = off; overrides the Frame Rate Limit setting), `--verbose`, `--log FILE`.
@@ -391,7 +409,7 @@ camera looks. Every usable object has a zone: its 3D bounding box, padded to at 
 without a physical body (control panels, stores, power node locks, O2 stations) get a zone built
 around the spot where the game shows their tap icon. E uses the one object whose zone overlaps the
 box nearest your line of sight, and nothing else. With nothing in reach, E grabs a kinesis target
-within ~9 m straight ahead. Plain shoot switches are not used with E (shoot them); covered ones are opened with E.
+under the crosshair (as far as the game itself allows), or within ~9 m straight ahead. Plain shoot switches are not used with E (shoot them); covered ones are opened with E.
 
 ### Dev mode
 Dev command `perf 1` logs slow frames with where the renderer's own CPU time went (lamp search, lamp

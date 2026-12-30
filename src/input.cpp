@@ -364,18 +364,18 @@ void on_look_at(cpu::Ctx& c) {
     if (g_free_yaw == 0 || !player || g_frames_without_player > 2) return;
     u32 body = mem::r32(player + 0x58);  // btRigidBody: basis rows at +4, origin at +0x34
     if (!body) return;
-    float px = f32(body + 0x34), pz = f32(body + 0x3c);
-    float cs = std::cos(g_free_yaw), sn = std::sin(g_free_yaw);
-    for (u32 v : {c.reg(1), c.reg(2)}) {
-        float x = f32(v) - px, z = f32(v + 8) - pz;
-        wf32(v, px + x * cs + z * sn);
-        wf32(v + 8, pz - x * sn + z * cs);
-    }
-    // the up vector tilts with the camera pitch; it must turn too or the view rolls
-    u32 up = c.reg(3);
-    float ux = f32(up), uz = f32(up + 8);
-    wf32(up, ux * cs + uz * sn);
-    wf32(up + 8, -ux * sn + uz * cs);
+    // about the player's own up axis, like the turn that follows it (GameObject::adjustYaw): on the walls and
+    // ceilings of zero-G rooms the world's vertical axis turned the view the wrong way
+    const objs::Vec3 o{f32(body + 0x34), f32(body + 0x38), f32(body + 0x3c)}, axis = objs::up(player);
+    auto turn = [&](u32 v, objs::Vec3 from) {
+        objs::Vec3 r = objs::rotate({f32(v) - from.x, f32(v + 4) - from.y, f32(v + 8) - from.z}, axis, g_free_yaw);
+        wf32(v, from.x + r.x);
+        wf32(v + 4, from.y + r.y);
+        wf32(v + 8, from.z + r.z);
+    };
+    turn(c.reg(1), o);
+    turn(c.reg(2), o);
+    turn(c.reg(3), {});  // the up vector tilts with the camera pitch; it must turn too or the view rolls
     record_camera(c);
 }
 
@@ -426,6 +426,46 @@ int grab_state(u32 player) {
     return 0;
 }
 
+bool in_zero_g(u32 obj) {
+    static u32 fn = elf::find("_ZNK10GameObject20isInZeroGEnvironmentEv");
+    return fn && (cpu::call(fn, {obj}) & 0xff);
+}
+// Without gravity, a player who has walked off the floor (GameObject +0x48 bit 0x40000 = standing on
+// something) would go on walking on nothing, out of the room. He is put back where he last stood. Jumps are
+// another state (0xb), and where one lands counts as a new place.
+void keep_on_floor(u32 player, int dt_ms) {
+    static u32 of = 0;
+    static bool known = false;
+    static objs::Vec3 at, up;
+    static int off_ms = 0;
+    if (g_state != 0 || of != player) known = false, of = player;
+    if (g_state != 0) return;
+    if (mem::r32(player + 0x48) & 0x40000) {
+        known = true, off_ms = 0;
+        at = objs::pos(player), up = objs::up(player);
+        return;
+    }
+    if (!known || (off_ms += dt_ms) < 250) return;
+    known = false;
+    objs::Vec3 p = objs::pos(player), d{p.x - at.x, p.y - at.y, p.z - at.z};
+    if (d.x * d.x + d.y * d.y + d.z * d.z > 16 || !in_zero_g(player)) return;  // (moved by a script; falling)
+    LOGI("input: walked off the floor in zero-G: back to %.2f %.2f %.2f", at.x, at.y, at.z);
+    objs::teleport(player, at);
+    objs::stand_on(player, up);
+}
+
+std::atomic<bool> g_dead{false};
+bool g_input_held = false;  // the game was not taking gameplay input at the last update
+// Is the game keeping gameplay input from the player? On the phone the HUD does not pass touches on while
+// a scripted scene has it hidden (Hud +0x2a4 input route 3, +0x2a8 = pass on anyway), nor does the player
+// act on the way into and out of the bench and the store (states 0x13..0x18).
+bool input_held(u32 hud) {
+    if (g_state >= 0x13 && g_state <= 0x18) return true;
+    return hud && mem::r32(hud + 0x2a4) == 3 && !mem::r8(hud + 0x2a8);
+}
+// Scripted scenes also freeze where the player faces (Brute entrance): the camera is theirs then.
+bool facing_frozen(u32 player) { return (mem::r32(player + 0x1b4) & 2) != 0; }
+
 void on_player_update(cpu::Ctx& c) {
     u32 player = c.reg(0);
     int dt_ms = int(c.reg(1));
@@ -449,9 +489,11 @@ void on_player_update(cpu::Ctx& c) {
             u32 v = cpu::call(fn_health_max, {player});
             std::memcpy(&mx, &v, 4);
         }
+        g_dead = hp <= 0;
         g_health_frac = mx > 0 ? std::clamp(hp / mx, 0.0f, 1.0f) : 1.0f;
     }
     g_state = s32(mem::r32(player + 0x210));
+    keep_on_floor(player, dt_ms);
     {
         int gs = grab_state(player);
         if (gs != g_grab_state) LOGI("input: grab state %d -> %d", g_grab_state, gs);
@@ -464,7 +506,15 @@ void on_player_update(cpu::Ctx& c) {
         g_paused = paused;
     }
     if (!g_evbuf) g_evbuf = mem::data_alloc(64);
-    if (g_frames_without_cine < 10 || !free_look_enabled()) {
+    const bool held = input_held(hud);
+    if (held != g_input_held) {
+        g_input_held = held;
+        if (g_trace || dev::active()) LOGI("input: gameplay input %s by the game (player state %d)", held ? "held" : "given back", g_state.load());
+        // a movement from before must not carry on by itself (the player slid away from the store)
+        g_free_moving = false;
+        send_vector2(player, 1, 0, 0, 0);
+    }
+    if (g_frames_without_cine < 10 || !free_look_enabled() || held) {
         g_free_yaw = 0;
         g_free_turning = false;
     }
@@ -478,6 +528,12 @@ void on_player_update(cpu::Ctx& c) {
     }
     for (auto& j : jobs) j(player);
     for (auto& e : q) {
+        if (held && e.kind != EV_HUD) {
+            // only breaking free of a grab (the game hides the HUD for those too), and F9's report
+            bool free_key = e.kind == EV_ACTION ? e.a == 6 || e.a == 14 : e.kind == EV_INTERACT && e.a != 1;
+            if (free_key) struggle(player);
+            if (!(e.kind == EV_INTERACT && e.a == 1)) continue;
+        }
         switch (e.kind) {
         case EV_MOVE:
             g_free_moving = e.x != 0 || e.y != 0;
@@ -496,7 +552,7 @@ void on_player_update(cpu::Ctx& c) {
             float px = yaw_rate > 0 ? kLookRadPerCount / yaw_rate : 1.0f;
             e.x *= px;
             e.y *= px;
-            if (free_look_enabled() && !g_free_moving && !g_aiming && g_state == 0) {
+            if (free_look_enabled() && !g_free_moving && !g_aiming && g_state == 0 && !facing_frozen(player)) {
                 // standing still: orbit the camera instead of turning the player (pitch stays his)
                 static u32 fn_settings = elf::find("_ZN8Settings11getInstanceEv"),
                            fn_sens = elf::find("_ZNK8Settings14getSensitivityEv");
@@ -582,6 +638,8 @@ void on_player_destroyed(cpu::Ctx& c) {
     g_player = 0;
     g_free_yaw = 0;
     g_free_turning = false;
+    g_dead = false;
+    g_input_held = false;
     g_frames_without_player = 1000;
 }
 
@@ -591,6 +649,18 @@ void on_player_destroyed(cpu::Ctx& c) {
 u32 g_revert_from_walk = 0;  // return address of the updateFacing call
 void on_revert_pitch(cpu::Ctx& c) {
     if (c.lr() == g_revert_from_walk) c.set_reg(1, 0);
+}
+
+// GameObject::changeCollisionFilter(own, others). Zero-G platforms have invisible walls along their edges
+// (bit 8 of `others`). The player's update takes them away whenever the floor under him is not found, which
+// is meant for jumps; at some edges it is not found for a moment while walking, and he walked on out into
+// the open. They stay for as long as he is on his feet.
+u32 g_edge_walls_off = 0;  // return address of that call
+void on_collision_filter(cpu::Ctx& c) {
+    if (c.lr() != g_edge_walls_off || c.reg(0) != g_player || mem::r32(c.reg(0) + 0x210) != 0) return;
+    const u32 obj = c.reg(0), own = c.reg(1), others = c.reg(2);
+    const bool zero_g = in_zero_g(obj);
+    c.set_reg(0, obj), c.set_reg(1, own), c.set_reg(2, zero_g ? others | 8 : others);
 }
 
 // A power node lock's dialog ("Use a Power Node?" / "you have none"): while it is up (state at +0x264),
@@ -643,10 +713,23 @@ void back_key() {
                          {jni::JValue::I(module), jni::JValue::I(4), jni::JValue::I(0)});
 }
 
+// The RIG menu itself. (Hud::isInRig is also true for the pause menu and its pages.)
+bool in_rig_menu() {
+    return g_hud && fn_in_rig && (cpu::call(fn_in_rig, {g_hud}) & 0xff) && !(cpu::call(fn_in_pause_menu, {g_hud}) & 0xff);
+}
+// On the pause menu's first page (Hud +0x298 == 2) going back means going on with the game; the back key
+// went to the RIG menu from there. On its other pages it goes back a page.
+void go_back() {
+    if (g_hud && fn_in_pause_menu && (cpu::call(fn_in_pause_menu, {g_hud}) & 0xff) && mem::r32(g_hud + 0x298) == 2)
+        hud_button(g_hud, "BTN_PLAY_PAUSE");
+    else
+        back_key();
+}
+
 bool cinematic_playing() { return g_frames_without_cine < 10; }
 
 bool gameplay_active() {
-    return g_frames_without_player < 10 && !g_paused && g_player != 0 && !cinematic_playing() && !dialog_open();
+    return g_frames_without_player < 10 && !g_paused && g_player != 0 && !cinematic_playing() && !dialog_open() && !g_dead;
 }
 
 float mouse_scale() { return std::max(1, settings::get_int("mouse_sensitivity", 100)) / 100.0f; }
@@ -806,6 +889,11 @@ void install() {
     for (int i = 0; i < 4; i++)
         if (u32 f = elf::find(sites[i].sym)) g_lookat_sites[i] = f + sites[i].ret;
     if (u32 f = elf::find("_ZN18GameObjectPlayable12updateFacingERK9btVector3i")) g_revert_from_walk = f + 0xd4;
+    if (u32 f = elf::find("_ZN18GameObjectPlayable8onUpdateEi")) {
+        g_edge_walls_off = f + 0x39c;
+        u32 filter = elf::find("_ZN10GameObject21changeCollisionFilterEii");
+        if (!filter || !cpu::hook_entry(filter, "GameObject::changeCollisionFilter", on_collision_filter)) LOGW("input: cannot hook the collision filter");
+    }
     for (auto& h : hooks) {
         u32 a = elf::find(h.sym);
         if (!a || !cpu::hook_entry(a, h.name, h.fn)) LOGW("input: cannot hook %s", h.name);
@@ -943,7 +1031,7 @@ void pad_button(int code, bool down) {
     if (!g_mouse_captured) {
         // menus, cinematics, loading screens: the D-pad moves the highlight, A confirms, B / Start go back
         if (!down) return;
-        bool in_rig = g_hud && fn_in_rig && (cpu::call(fn_in_rig, {g_hud}) & 0xff);
+        bool in_rig = in_rig_menu();
         switch (b) {
         case SDL_CONTROLLER_BUTTON_DPAD_UP: synth_key(SDL_SCANCODE_UP, SDLK_UP); break;
         case SDL_CONTROLLER_BUTTON_DPAD_DOWN: synth_key(SDL_SCANCODE_DOWN, SDLK_DOWN); break;
@@ -953,7 +1041,7 @@ void pad_button(int code, bool down) {
         case SDL_CONTROLLER_BUTTON_B:
         case SDL_CONTROLLER_BUTTON_START:
             if (in_rig) hud_button(g_hud, "BTN_RIG");  // (the back key would open the pause menu over it)
-            else back_key();
+            else go_back();
             break;
         default:
             if (in_rig && code == g_padbind[P_RIG]) hud_button(g_hud, "BTN_RIG");
@@ -1098,14 +1186,13 @@ bool event(const SDL_Event& e, SDL_Window* win) {
         return true;
     }
     // the RIG key closes the RIG menu (it is a menu: gameplay keys are not handled while it is open)
-    if (e.type == SDL_KEYDOWN && !e.key.repeat && int(e.key.keysym.scancode) == g_bind[B_RIG] && g_hud &&
-        fn_in_rig && (cpu::call(fn_in_rig, {g_hud}) & 0xff)) {
+    if (e.type == SDL_KEYDOWN && !e.key.repeat && int(e.key.keysym.scancode) == g_bind[B_RIG] && in_rig_menu()) {
         hud_button(g_hud, "BTN_RIG");  // same as tapping the RIG icon again
         return true;
     }
     // Esc always maps to the Android back button (pause in game, back in menus)
     if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE && !e.key.repeat) {
-        back_key();
+        go_back();
         return true;
     }
     if (!g_mouse_captured) return false;
@@ -1211,6 +1298,11 @@ bool frame(SDL_Window* win) {
             g_moving = false;
         }
         if (!want) g_rmb = g_lmb = false;
+    }
+    // no arrow over menus that are being used with a controller; moving the mouse brings it back
+    if (static bool shown = true; !g_test && shown == (g_pad_active && !g_mouse_captured)) {
+        shown = !shown;
+        SDL_ShowCursor(shown ? SDL_ENABLE : SDL_DISABLE);
     }
     if (!g_mouse_captured) {
         // menus: the left stick moves the highlight like the D-pad (with repeat)
